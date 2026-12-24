@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.graphics.PixelFormat;
 import android.os.Bundle;
+import android.os.Build;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.Surface;
@@ -12,7 +13,6 @@ import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
 import android.view.Window;
-import android.os.Build;
 import android.widget.FrameLayout;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -25,16 +25,30 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity implements SurfaceHolder.Callback {
+
+    private static boolean nativeLibraryLoaded = false;
+    private static String nativeLibraryError = "";
+
     static {
-        System.loadLibrary("tod_android");
+        try {
+            System.loadLibrary("tod_android");
+            nativeLibraryLoaded = true;
+        } catch (Throwable error) {
+            nativeLibraryError = error.toString();
+            Log.e("TodActivity", "Native library load failed", error);
+        }
     }
 
-    // Activity and SurfaceHolder callbacks are delivered on the main thread.
-    private long nativeHandle;
+    private volatile long nativeHandle = 0;
     private SurfaceHolder surfaceHolder;
     private TextView status;
     private Button importButton;
-    private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
+    private boolean resumed = false;
+    private boolean nativeStarted = false;
+
+    private final ExecutorService ioExecutor =
+            Executors.newSingleThreadExecutor();
+
     private static final int PICK_NAZ = 4102;
 
     @Override
@@ -43,108 +57,179 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         enterImmersiveMode();
 
         File gameData = new File(getFilesDir(), "game-data");
-        if (!gameData.isDirectory() && !gameData.mkdirs() && !gameData.isDirectory()) {
-            Log.e("TodActivity", "Could not create the game-data directory");
+
+        if (!gameData.isDirectory()) {
+            gameData.mkdirs();
         }
+
         copyBundledSharedMain(gameData);
-        nativeHandle = nativeCreate(gameData.getAbsolutePath());
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xff000000);
-        int padding = Math.round(12 * getResources().getDisplayMetrics().density);
 
-        TextView label = new TextView(this);
-        label.setText(nativeHandle == 0 ? R.string.native_start_error : R.string.startup_label);
-        label.setTextColor(0xffecf0db);
-        label.setBackgroundColor(0xdd0e1513);
-        label.setPadding(padding, padding, padding, padding);
+        int padding = Math.round(
+                12 * getResources().getDisplayMetrics().density
+        );
 
         LinearLayout tools = new LinearLayout(this);
         tools.setOrientation(LinearLayout.VERTICAL);
         tools.setPadding(padding, padding, padding, padding);
         tools.setBackgroundColor(0xdd0e1513);
+
         importButton = new Button(this);
-        importButton.setText("Import blocks.naz (full demo data)");
+        importButton.setText("Import blocks.naz");
         importButton.setOnClickListener(v -> chooseNaz());
         tools.addView(importButton);
+
         status = new TextView(this);
         status.setTextColor(0xffecf0db);
-        status.setText("Long-press the image to show data tools");
-        tools.addView(status);
-        tools.setVisibility(View.GONE);
+        status.setTextSize(14);
+        status.setPadding(0, padding, 0, 0);
 
-        if (nativeHandle != 0) {
+        if (!nativeLibraryLoaded) {
+            status.setText("Native library error:\n" + nativeLibraryError);
+        } else {
+            status.setText("TOD Android starting...");
+        }
+
+        tools.addView(status);
+
+        if (nativeLibraryLoaded) {
             SurfaceView surfaceView = new SurfaceView(this);
             surfaceHolder = surfaceView.getHolder();
             surfaceHolder.setFormat(PixelFormat.RGBA_8888);
             surfaceHolder.addCallback(this);
+
             surfaceView.setOnLongClickListener(v -> {
-                tools.setVisibility(tools.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+                tools.setVisibility(
+                        tools.getVisibility() == View.VISIBLE
+                                ? View.GONE : View.VISIBLE
+                );
                 return true;
             });
-            root.addView(surfaceView, new FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-        } else {
-            root.addView(label, new FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-                    Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+
+            root.addView(surfaceView,
+                    new FrameLayout.LayoutParams(
+                            FrameLayout.LayoutParams.MATCH_PARENT,
+                            FrameLayout.LayoutParams.MATCH_PARENT
+                    ));
         }
 
-        FrameLayout.LayoutParams toolsLayout = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM);
+        FrameLayout.LayoutParams toolsLayout =
+                new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.WRAP_CONTENT,
+                        Gravity.BOTTOM
+                );
+
         root.addView(tools, toolsLayout);
         setContentView(root);
-    }
 
-    private void enterImmersiveMode() {
+        tools.setVisibility(
+                nativeLibraryLoaded ? View.GONE : View.VISIBLE
+        );
+    }    private void enterImmersiveMode() {
         Window window = getWindow();
+
         if (Build.VERSION.SDK_INT >= 30) {
             window.setDecorFitsSystemWindows(false);
-        }
-        if (Build.VERSION.SDK_INT >= 30) {
-            android.view.WindowInsetsController controller = window.getInsetsController();
+
+            android.view.WindowInsetsController controller =
+                    window.getInsetsController();
+
             if (controller != null) {
-                controller.hide(android.view.WindowInsets.Type.statusBars()
-                        | android.view.WindowInsets.Type.navigationBars());
+                controller.hide(
+                        android.view.WindowInsets.Type.statusBars()
+                                | android.view.WindowInsets.Type.navigationBars()
+                );
+
                 controller.setSystemBarsBehavior(
-                        android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                        android.view.WindowInsetsController
+                                .BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                );
             }
         } else {
             window.getDecorView().setSystemUiVisibility(
                     View.SYSTEM_UI_FLAG_FULLSCREEN
-                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                    | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                    | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+                            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                            | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                            | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+            );
+        }
+    }
+
+    private void startNativeIfNeeded(SurfaceHolder holder) {
+        if (!nativeLibraryLoaded || nativeStarted) {
+            return;
+        }
+
+        try {
+            File gameData = new File(getFilesDir(), "game-data");
+
+            nativeHandle = nativeCreate(gameData.getAbsolutePath());
+
+            if (nativeHandle == 0) {
+                status.setText("Native engine could not start.");
+                return;
+            }
+
+            nativeStarted = true;
+            nativeSetSurface(nativeHandle, holder.getSurface());
+            nativeSetResumed(nativeHandle, resumed);
+
+            status.setText("TOD Android engine started.");
+            Log.i("TodActivity", "Native engine started");
+
+        } catch (Throwable error) {
+            nativeHandle = 0;
+            status.setText("Engine startup error:\n" + error);
+            Log.e("TodActivity", "Engine startup failed", error);
         }
     }
 
     private void copyBundledSharedMain(File directory) {
         File temporary = new File(directory, "shared.main.part");
         File bundled = new File(directory, "shared.main");
+
         try (InputStream input = getAssets().open("shared.main");
-             FileOutputStream output = new FileOutputStream(temporary, false)) {
+             FileOutputStream output =
+                     new FileOutputStream(temporary, false)) {
+
             byte[] buffer = new byte[256 * 1024];
             int count;
             long copied = 0;
+
             while ((count = input.read(buffer)) != -1) {
                 output.write(buffer, 0, count);
                 copied += count;
             }
+
             output.getFD().sync();
-            if (copied == 0) throw new IllegalStateException("Bundled shared.main is empty");
+
+            if (copied == 0) {
+                throw new IllegalStateException("Empty shared.main");
+            }
+
             if (bundled.exists() && !bundled.delete()) {
-                throw new IllegalStateException("Cannot replace previous shared.main");
+                throw new IllegalStateException(
+                        "Cannot replace shared.main"
+                );
             }
+
             if (!temporary.renameTo(bundled)) {
-                throw new IllegalStateException("Cannot finalize bundled shared.main copy");
+                throw new IllegalStateException(
+                        "Cannot finalize shared.main"
+                );
             }
-            Log.i("TodActivity", "Installed bundled shared.main: " + copied + " bytes");
+
+            Log.i("TodActivity",
+                    "Installed shared.main: " + copied);
+
         } catch (Exception error) {
-            Log.e("TodActivity", "Could not install bundled shared.main", error);
-            //noinspection ResultOfMethodCallIgnored
+            Log.e("TodActivity",
+                    "Could not install shared.main", error);
             temporary.delete();
         }
     }
@@ -153,57 +238,101 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
-        startActivityForResult(intent, PICK_NAZ);
-    }
 
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        startActivityForResult(intent, PICK_NAZ);
+    }    @Override
+    protected void onActivityResult(
+            int requestCode,
+            int resultCode,
+            Intent data
+    ) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != PICK_NAZ || resultCode != RESULT_OK || data == null || data.getData() == null) return;
+
+        if (requestCode != PICK_NAZ
+                || resultCode != RESULT_OK
+                || data == null
+                || data.getData() == null) {
+            return;
+        }
+
+        if (!nativeLibraryLoaded) {
+            status.setText("Native library is unavailable.");
+            return;
+        }
+
         Uri uri = data.getData();
         importButton.setEnabled(false);
-        status.setText("Copying blocks.naz…");
+        status.setText("Copying blocks.naz...");
+
         ioExecutor.execute(() -> {
             File directory = new File(getFilesDir(), "game-data");
             File temporary = new File(directory, "blocks.naz.part");
             File destination = new File(directory, "blocks.naz");
+
             String result;
+
             try {
-                if (!directory.isDirectory() && !directory.mkdirs() && !directory.isDirectory()) {
-                    throw new IllegalStateException("Cannot create game-data directory");
+                if (!directory.isDirectory()) {
+                    directory.mkdirs();
                 }
+
                 long copied = 0;
-                try (InputStream input = getContentResolver().openInputStream(uri);
-                     FileOutputStream output = new FileOutputStream(temporary, false)) {
-                    if (input == null) throw new IllegalStateException("Cannot open selected file");
+
+                try (InputStream input =
+                             getContentResolver().openInputStream(uri);
+                     FileOutputStream output =
+                             new FileOutputStream(temporary, false)) {
+
+                    if (input == null) {
+                        throw new IllegalStateException("Cannot open file");
+                    }
+
                     byte[] buffer = new byte[1024 * 1024];
                     int count;
+
                     while ((count = input.read(buffer)) != -1) {
                         output.write(buffer, 0, count);
                         copied += count;
                     }
+
                     output.getFD().sync();
                 }
-                if (copied == 0) throw new IllegalStateException("Selected file is empty");
+
+                if (copied == 0) {
+                    throw new IllegalStateException("Empty archive");
+                }
+
                 if (destination.exists() && !destination.delete()) {
-                    throw new IllegalStateException("Cannot replace previous blocks.naz");
+                    throw new IllegalStateException("Cannot replace archive");
                 }
+
                 if (!temporary.renameTo(destination)) {
-                    throw new IllegalStateException("Cannot finalize imported archive");
+                    throw new IllegalStateException("Cannot finalize archive");
                 }
+
                 result = nativeValidateNaz(directory.getAbsolutePath());
-                if (nativeHandle != 0) nativeReloadResources(nativeHandle);
+
+                long handle = nativeHandle;
+                if (handle != 0) {
+                    nativeReloadResources(handle);
+                }
+
             } catch (Exception error) {
-                result = "Import failed: " + error.getMessage();
+                result = "Import failed: " + error;
+                Log.e("TodActivity", result, error);
             } finally {
-                //noinspection ResultOfMethodCallIgnored
                 temporary.delete();
             }
+
             final String message = result;
+
             runOnUiThread(() -> {
                 if (!isFinishing() && !isDestroyed() && status != null) {
                     status.setText(message);
-                    if (importButton != null) importButton.setEnabled(true);
+
+                    if (importButton != null) {
+                        importButton.setEnabled(true);
+                    }
                 }
             });
         });
@@ -212,17 +341,24 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
         enterImmersiveMode();
-        if (nativeHandle != 0) {
-            nativeSetResumed(nativeHandle, true);
+
+        long handle = nativeHandle;
+        if (handle != 0 && nativeLibraryLoaded) {
+            nativeSetResumed(handle, true);
         }
     }
 
     @Override
     protected void onPause() {
-        if (nativeHandle != 0) {
-            nativeSetResumed(nativeHandle, false);
+        resumed = false;
+
+        long handle = nativeHandle;
+        if (handle != 0 && nativeLibraryLoaded) {
+            nativeSetResumed(handle, false);
         }
+
         super.onPause();
     }
 
@@ -232,33 +368,41 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             surfaceHolder.removeCallback(this);
             surfaceHolder = null;
         }
+
         long handle = nativeHandle;
         nativeHandle = 0;
-        if (handle != 0) {
+
+        if (handle != 0 && nativeLibraryLoaded) {
             nativeDestroy(handle);
         }
+
         ioExecutor.shutdownNow();
         super.onDestroy();
     }
 
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
-        if (nativeHandle != 0) {
-            nativeSetSurface(nativeHandle, holder.getSurface());
-        }
+        startNativeIfNeeded(holder);
     }
 
     @Override
-    public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
-        if (nativeHandle != 0) {
-            nativeResize(nativeHandle, width, height);
+    public void surfaceChanged(
+            SurfaceHolder holder,
+            int format,
+            int width,
+            int height
+    ) {
+        long handle = nativeHandle;
+        if (handle != 0) {
+            nativeResize(handle, width, height);
         }
     }
 
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
-        if (nativeHandle != 0) {
-            nativeSetSurface(nativeHandle, null);
+        long handle = nativeHandle;
+        if (handle != 0) {
+            nativeSetSurface(handle, null);
         }
     }
 
