@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TOD Jersey</string>
+    <string name="startup_label">Total Overdose · startup texture</string>
+    <string name="native_start_error">Could not start the native runtime. See Logcat for details.</string>
+</resources>

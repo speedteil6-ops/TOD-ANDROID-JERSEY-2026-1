@@ -1,0 +1,15 @@
+.gradle/
+.idea/
+.netlify/
+local.properties
+**/build/
+**/.cxx/
+**/.externalNativeBuild/
+**/__pycache__/
+*.apk
+*.aab
+*.jks
+*.keystore
+/site/downloads/
+*.[nN][aA][zZ]
+*.[mM][aA][iI][nN]
