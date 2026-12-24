@@ -1,0 +1,62 @@
+
+name: Unpack TOD Android project
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  unpack:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Extract project from ZIP
+        run: |
+          python3 - <<'PY'
+          import zipfile
+          from pathlib import Path, PurePosixPath
+          import shutil
+
+          archive = Path("TOD-ANDROID-JERSEY-2026-model-reader-patch.zip")
+          with zipfile.ZipFile(archive) as z:
+              names = z.namelist()
+              roots = [n for n in names if n.endswith("/gradlew")]
+              if not roots:
+                  raise SystemExit("ERROR: gradlew not found in ZIP")
+              prefix = roots[0][:-len("gradlew")]
+              for name in names:
+                  if not name.startswith(prefix):
+                      continue
+                  rel = name[len(prefix):]
+                  if not rel or rel.startswith(".git/"):
+                      continue
+                  p = PurePosixPath(rel)
+                  if p.is_absolute() or ".." in p.parts:
+                      raise SystemExit("Unsafe ZIP path")
+                  if rel == ".github/workflows/unpack.yml":
+                      continue
+                  target = Path(*p.parts)
+                  if name.endswith("/"):
+                      target.mkdir(parents=True, exist_ok=True)
+                  else:
+                      target.parent.mkdir(parents=True, exist_ok=True)
+                      target.write_bytes(z.read(name))
+          print("Project extracted")
+          PY
+
+      - name: Commit extracted project
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Extract TOD Android project" || echo "No changes"
+          git push
