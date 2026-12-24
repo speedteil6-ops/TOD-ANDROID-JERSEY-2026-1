@@ -94,7 +94,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
         tools.addView(status);
 
-        if (nativeLibraryLoaded) {
+        if (false) {
             SurfaceView surfaceView = new SurfaceView(this);
             surfaceHolder = surfaceView.getHolder();
             surfaceHolder.setFormat(PixelFormat.RGBA_8888);
@@ -382,7 +382,7 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
 
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
-        startNativeIfNeeded(holder);
+        // Native startup temporarily disabled for crash test.
     }
 
     @Override
