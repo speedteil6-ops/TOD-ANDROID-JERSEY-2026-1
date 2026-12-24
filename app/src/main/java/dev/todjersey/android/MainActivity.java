@@ -33,7 +33,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     nativeLibraryLoaded = false;
     nativeLibraryError = "Native loading disabled for diagnostic test";
     }
-        try {
             System.loadLibrary("tod_android");
             nativeLibraryLoaded = true;
         } catch (Throwable error) {
