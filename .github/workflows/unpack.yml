@@ -42,7 +42,7 @@ jobs:
                   p = PurePosixPath(rel)
                   if p.is_absolute() or ".." in p.parts:
                       raise SystemExit("Unsafe ZIP path")
-                  if rel == ".github/workflows/unpack.yml":
+                  if rel.startswith(".github/workflows/"):
                       continue
                   target = Path(*p.parts)
                   if name.endswith("/"):
