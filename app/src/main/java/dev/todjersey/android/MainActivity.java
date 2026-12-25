@@ -33,8 +33,10 @@ public final class MainActivity extends Activity
     private boolean surfaceAvailable = false;
     private boolean resumed = false;
     private boolean nativeLoaded = false;
+
     private int surfaceWidth = 0;
     private int surfaceHeight = 0;
+
     private final ExecutorService ioExecutor =
             Executors.newSingleThreadExecutor();
 
@@ -44,8 +46,10 @@ public final class MainActivity extends Activity
 
     private static native long nativeCreate(String directory);
     private static native void nativeSetSurface(long handle, Surface surface);
-    private static native void nativeResize(long handle, int width, int height);
-    private static native void nativeSetResumed(long handle, boolean resumed);
+    private static native void nativeResize(
+            long handle, int width, int height);
+    private static native void nativeSetResumed(
+            long handle, boolean resumed);
     private static native void nativeDestroy(long handle);
 
     @Override
@@ -139,7 +143,8 @@ public final class MainActivity extends Activity
 
             try {
                 if (!directory.isDirectory() && !directory.mkdirs()) {
-                    throw new Exception("Cannot create game-data directory");
+                    throw new Exception(
+                            "Cannot create game-data directory");
                 }
 
                 long copied = 0;
@@ -150,7 +155,8 @@ public final class MainActivity extends Activity
                              new FileOutputStream(temporary, false)) {
 
                     if (input == null) {
-                        throw new Exception("Cannot open selected file");
+                        throw new Exception(
+                                "Cannot open selected file");
                     }
 
                     byte[] buffer = new byte[1024 * 1024];
@@ -169,18 +175,23 @@ public final class MainActivity extends Activity
                 }
 
                 if (destination.exists() && !destination.delete()) {
-                    throw new Exception("Cannot replace old blocks.naz");
+                    throw new Exception(
+                            "Cannot replace old blocks.naz");
                 }
 
                 if (!temporary.renameTo(destination)) {
-                    throw new Exception("Cannot finalize blocks.naz");
+                    throw new Exception(
+                            "Cannot finalize blocks.naz");
                 }
 
-                result = nativeValidateNaz(directory.getAbsolutePath())
+                result = nativeValidateNaz(
+                        directory.getAbsolutePath())
                         + "\n\n"
-                        + nativeValidateTextures(directory.getAbsolutePath())
+                        + nativeValidateTextures(
+                        directory.getAbsolutePath())
                         + "\n\n"
-                        + nativeValidateModels(directory.getAbsolutePath())
+                        + nativeValidateModels(
+                        directory.getAbsolutePath())
                         + "\nFile size: " + copied + " bytes";
 
                 imported = true;
@@ -235,57 +246,19 @@ public final class MainActivity extends Activity
     }
 
     private void attachSurface() {
-    if (nativeHandle == 0 || !surfaceAvailable) {
-        return;
-    }
-
-    Surface surface = surfaceView.getHolder().getSurface();
-
-    if (surface != null && surface.isValid()) {
-        nativeSetSurface(nativeHandle, surface);
-
-        if (surfaceWidth > 0 && surfaceHeight > 0) {
-            nativeResize(nativeHandle, surfaceWidth, surfaceHeight);
+        if (nativeHandle == 0 || !surfaceAvailable) {
+            return;
         }
-    }
-}
-
-@Override
-public void surfaceCreated(SurfaceHolder holder) {
-    surfaceAvailable = true;
-    attachSurface();
-}
-
-@Override
-public void surfaceChanged(
-        SurfaceHolder holder,
-        int format,
-        int width,
-        int height) {
-
-    surfaceWidth = width;
-    surfaceHeight = height;
-
-    if (nativeHandle != 0) {
-        nativeResize(nativeHandle, width, height);
-    }
-}
-
-    Surface surface = surfaceView.getHolder().getSurface();
-
-    if (surface != null && surface.isValid()) {
-        nativeSetSurface(nativeHandle, surface);
-
-        if (surfaceWidth > 0 && surfaceHeight > 0) {
-            nativeResize(nativeHandle, surfaceWidth, surfaceHeight);
-        }
-    }
-    }
 
         Surface surface = surfaceView.getHolder().getSurface();
 
         if (surface != null && surface.isValid()) {
             nativeSetSurface(nativeHandle, surface);
+
+            if (surfaceWidth > 0 && surfaceHeight > 0) {
+                nativeResize(
+                        nativeHandle, surfaceWidth, surfaceHeight);
+            }
         }
     }
 
@@ -296,18 +269,18 @@ public void surfaceChanged(
     }
 
     @Override
-public void surfaceChanged(
-        SurfaceHolder holder,
-        int format,
-        int width,
-        int height) {
+    public void surfaceChanged(
+            SurfaceHolder holder,
+            int format,
+            int width,
+            int height) {
 
-    surfaceWidth = width;
-    surfaceHeight = height;
+        surfaceWidth = width;
+        surfaceHeight = height;
 
-    if (nativeHandle != 0) {
-        nativeResize(nativeHandle, width, height);
-    }
+        if (nativeHandle != 0) {
+            nativeResize(nativeHandle, width, height);
+        }
     }
 
     @Override
