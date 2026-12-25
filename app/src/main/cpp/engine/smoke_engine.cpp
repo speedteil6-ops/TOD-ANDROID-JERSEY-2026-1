@@ -1,5 +1,6 @@
 #include "engine/engine.hpp"
 #include "assets/archive_readers.hpp"
+#include "assets/texture_asset_decoder.hpp"
 #include "assets/dxt1_decoder.hpp"
 
 #include <GLES3/gl3.h>
@@ -8,6 +9,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -17,10 +19,254 @@ namespace {
 
 constexpr char kTag[] = "TodTexture";
 constexpr char kTextureName[] = "/data/Textures/Hud/LoadScreens/pc_lores/start_loadscreen.bmp";
-constexpr std::uint32_t kTextureWidth = 1024;
-constexpr std::uint32_t kTextureHeight = 512;
 
-bool loadStartTexture(const assets::GameData& data, assets::RgbaImage& image) noexcept {
+
+bool loadStartTexture(
+    const assets::GameData& data,
+    assets::RgbaImage& image) noexcept {
+
+    try {
+        std::unique_ptr<assets::MainResources> mainResources;
+
+        auto archiveResult = data.loadNaz("blocks.naz");
+
+        if (archiveResult.value) {
+            const assets::NazEntry* sharedEntry = nullptr;
+
+            for (const auto& entry : archiveResult.value->entries()) {
+                std::string path = entry.path;
+
+                std::transform(path.begin(), path.end(), path.begin(),
+                    [](unsigned char c) {
+                        return static_cast<char>(std::tolower(c));
+                    });
+
+                if (path.find("/shared/") != std::string::npos
+                    && path.size() >= 5
+                    && path.compare(path.size() - 5, 5, ".main") == 0) {
+                    sharedEntry = &entry;
+                    break;
+                }
+            }
+
+            if (sharedEntry) {
+                auto result = data.loadMain(
+                    *archiveResult.value, sharedEntry->path);
+                mainResources = std::move(result.value);
+            }
+        }
+
+        if (!mainResources) {
+            auto result = data.loadMain("shared.main");
+            mainResources = std::move(result.value);
+        }
+
+        if (!mainResources) {
+            __android_log_print(
+                ANDROID_LOG_ERROR, kTag,
+                "Could not load shared.main");
+            return false;
+        }
+
+        assets::ArchiveIssue issue;
+        auto index = mainResources->indexPcDescriptors(issue);
+
+        if (!index) {
+            __android_log_print(
+                ANDROID_LOG_ERROR, kTag,
+                "MAIN descriptor index failed: %s",
+                issue.message ? issue.message : "unknown error");
+            return false;
+        }
+
+        std::size_t nextPayloadIndex = 0;
+
+        for (const auto& asset : *index) {
+            if (asset.type != assets::MainAssetType::texture) {
+                continue;
+            }
+
+            std::size_t payloadIndex = 0;
+            assets::TextureAssetInfo texture;
+
+            if (!assets::resolveTexturePayload(
+                    *mainResources,
+                    asset,
+                    nextPayloadIndex,
+                    payloadIndex,
+                    texture,
+                    issue)) {
+                __android_log_print(
+                    ANDROID_LOG_ERROR, kTag,
+                    "Texture payload mapping failed: %s",
+                    issue.message ? issue.message : "unknown error");
+                return false;
+            }
+
+            if (asset.name != kTextureName) {
+                continue;
+            }
+
+            if (!assets::decodeTexturePayload(
+                    *mainResources,
+                    payloadIndex,
+                    texture,
+                    image,
+                    issue)) {
+                __android_log_print(
+                    ANDROID_LOG_ERROR, kTag,
+                    "Startup texture decode failed: %s",
+                    issue.message ? issue.message : "unknown error");
+                return false;
+            }
+
+            __android_log_print(
+                ANDROID_LOG_INFO, kTag,
+                "Startup texture loaded: %ux%u format %u payload %zu",
+                image.width,
+                image.height,
+                texture.format,
+                payloadIndex);
+
+            return true;
+        }
+
+        __android_log_print(
+            ANDROID_LOG_ERROR, kTag,
+            "Startup texture not found");
+
+    } catch (...) {
+        __android_log_print(
+            ANDROID_LOG_ERROR, kTag,
+            "Unexpected startup texture loading error");
+    }
+
+    return false;
+}
+
+bool loadStartTexture(
+    const assets::GameData& data,
+    assets::RgbaImage& image) noexcept {
+
+    try {
+        std::unique_ptr<assets::MainResources> mainResources;
+
+        auto archiveResult = data.loadNaz("blocks.naz");
+
+        if (archiveResult.value) {
+            const assets::NazEntry* sharedEntry = nullptr;
+
+            for (const auto& entry : archiveResult.value->entries()) {
+                std::string path = entry.path;
+
+                std::transform(path.begin(), path.end(), path.begin(),
+                    [](unsigned char c) {
+                        return static_cast<char>(std::tolower(c));
+                    });
+
+                if (path.find("/shared/") != std::string::npos
+                    && path.size() >= 5
+                    && path.compare(path.size() - 5, 5, ".main") == 0) {
+                    sharedEntry = &entry;
+                    break;
+                }
+            }
+
+            if (sharedEntry) {
+                auto result = data.loadMain(
+                    *archiveResult.value, sharedEntry->path);
+                mainResources = std::move(result.value);
+            }
+        }
+
+        if (!mainResources) {
+            auto result = data.loadMain("shared.main");
+            mainResources = std::move(result.value);
+        }
+
+        if (!mainResources) {
+            __android_log_print(
+                ANDROID_LOG_ERROR, kTag,
+                "Could not load shared.main");
+            return false;
+        }
+
+        assets::ArchiveIssue issue;
+        auto index = mainResources->indexPcDescriptors(issue);
+
+        if (!index) {
+            __android_log_print(
+                ANDROID_LOG_ERROR, kTag,
+                "MAIN descriptor index failed: %s",
+                issue.message ? issue.message : "unknown error");
+            return false;
+        }
+
+        std::size_t nextPayloadIndex = 0;
+
+        for (const auto& asset : *index) {
+            if (asset.type != assets::MainAssetType::texture) {
+                continue;
+            }
+
+            std::size_t payloadIndex = 0;
+            assets::TextureAssetInfo texture;
+
+            if (!assets::resolveTexturePayload(
+                    *mainResources,
+                    asset,
+                    nextPayloadIndex,
+                    payloadIndex,
+                    texture,
+                    issue)) {
+                __android_log_print(
+                    ANDROID_LOG_ERROR, kTag,
+                    "Texture payload mapping failed: %s",
+                    issue.message ? issue.message : "unknown error");
+                return false;
+            }
+
+            if (asset.name != kTextureName) {
+                continue;
+            }
+
+            if (!assets::decodeTexturePayload(
+                    *mainResources,
+                    payloadIndex,
+                    texture,
+                    image,
+                    issue)) {
+                __android_log_print(
+                    ANDROID_LOG_ERROR, kTag,
+                    "Startup texture decode failed: %s",
+                    issue.message ? issue.message : "unknown error");
+                return false;
+            }
+
+            __android_log_print(
+                ANDROID_LOG_INFO, kTag,
+                "Startup texture loaded: %ux%u format %u payload %zu",
+                image.width,
+                image.height,
+                texture.format,
+                payloadIndex);
+
+            return true;
+        }
+
+        __android_log_print(
+            ANDROID_LOG_ERROR, kTag,
+            "Startup texture not found");
+
+    } catch (...) {
+        __android_log_print(
+            ANDROID_LOG_ERROR, kTag,
+            "Unexpected startup texture loading error");
+    }
+
+    return false;
+}
+ noexcept {
     try {
         std::unique_ptr<assets::MainResources> mainResources;
         auto archiveResult = data.loadNaz("blocks.naz");
