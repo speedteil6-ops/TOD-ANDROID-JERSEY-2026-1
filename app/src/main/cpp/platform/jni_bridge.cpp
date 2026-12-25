@@ -149,8 +149,20 @@ Java_dev_todjersey_android_MainActivity_nativeValidateTextures(
             }
         }
 
-        if (sharedPath.empty()) {
-            return env->NewStringUTF("shared.main not found");
+    std::ostringstream names;
+names << "MAIN FILES FOUND:";
+for (const auto& entry : archive.value->entries()) {
+    std::string lower = entry.path;
+    std::transform(lower.begin(), lower.end(), lower.begin(),
+        [](unsigned char c) {
+            return static_cast<char>(std::tolower(c));
+        });
+    if (lower.size() >= 5 &&
+        lower.compare(lower.size() - 5, 5, ".main") == 0) {
+        names << "\n" << entry.path;
+    }
+}
+return env->NewStringUTF(names.str().c_str());
         }
 
         auto main = data.loadMain(*archive.value, sharedPath);
