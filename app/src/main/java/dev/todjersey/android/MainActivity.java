@@ -27,6 +27,7 @@ public final class MainActivity extends Activity {
 
     private static native String nativeValidateNaz(String directory);
 private static native String nativeValidateTextures(String directory);
+    private static native String nativeValidateModels(String directory);
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -136,7 +137,8 @@ private static native String nativeValidateTextures(String directory);
         + "\n\n"
         + nativeValidateTextures(directory.getAbsolutePath())
         + "\nFile size: " + copied + " bytes";
-
+        + "\n\n"
+        + nativeValidateModels(directory.getAbsolutePath())
             } catch (Exception error) {
                 result = "Import failed:\n" + error.getMessage();
             } finally {
