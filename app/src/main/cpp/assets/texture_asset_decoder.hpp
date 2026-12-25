@@ -1,6 +1,6 @@
 #pragma once
 
-#include "assets/game_data.hpp"
+#include "assets/dxt1_decoder.hpp"
 
 #include <cstddef>
 #include <cstdint>
