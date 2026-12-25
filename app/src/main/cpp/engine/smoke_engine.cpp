@@ -143,7 +143,6 @@ bool loadStartTexture(
 
     return false;
 }
- noexcept {
     try {
         std::unique_ptr<assets::MainResources> mainResources;
         auto archiveResult = data.loadNaz("blocks.naz");
