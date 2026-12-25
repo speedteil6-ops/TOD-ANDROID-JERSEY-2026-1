@@ -152,8 +152,9 @@ Java_dev_todjersey_android_MainActivity_nativeValidateTextures(
                     return static_cast<char>(std::tolower(c));
                 });
 
-            if (lower.size() >= 11 &&
-                lower.compare(lower.size() - 11, 11, "shared.main") == 0) {
+            if (lower.size() >= 5 &&
+                lower.find("/shared/") != std::string::npos &&
+                lower.compare(lower.size() - 5, 5, ".main") == 0) {
                 sharedPath = entry.path;
                 break;
             }
@@ -161,7 +162,7 @@ Java_dev_todjersey_android_MainActivity_nativeValidateTextures(
 
         if (sharedPath.empty()) {
             std::ostringstream names;
-            names << "Shared.main not found"
+            names << "Shared MAIN not found"
                   << "\nMAIN FILES FOUND:";
 
             for (const auto& entry : archive.value->entries()) {
@@ -184,7 +185,7 @@ Java_dev_todjersey_android_MainActivity_nativeValidateTextures(
         auto main = data.loadMain(*archive.value, sharedPath);
 
         if (!main.value) {
-            return env->NewStringUTF("Cannot parse shared.main");
+            return env->NewStringUTF("Cannot parse shared MAIN");
         }
 
         tod::assets::ArchiveIssue issue;
@@ -192,7 +193,7 @@ Java_dev_todjersey_android_MainActivity_nativeValidateTextures(
 
         if (!assets) {
             return env->NewStringUTF(
-                "Cannot index shared.main descriptors");
+                "Cannot index shared MAIN descriptors");
         }
 
         std::size_t found = 0;
