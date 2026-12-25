@@ -27,18 +27,13 @@ import java.util.concurrent.Executors;
 public final class MainActivity extends Activity implements SurfaceHolder.Callback {
 
     private static boolean nativeLibraryLoaded = false;
-    private static String nativeLibraryError = "";
+    private static String nativeLibraryError =
+            "Native loading disabled for diagnostic test";
 
     static {
-    nativeLibraryLoaded = false;
-    nativeLibraryError = "Native loading disabled for diagnostic test";
-    }
-            System.loadLibrary("tod_android");
-            nativeLibraryLoaded = true;
-        } catch (Throwable error) {
-            nativeLibraryError = error.toString();
-            Log.e("TodActivity", "Native library load failed", error);
-        }
+        nativeLibraryLoaded = false;
+        nativeLibraryError =
+                "Native loading disabled for diagnostic test";
     }
 
     private volatile long nativeHandle = 0;
@@ -88,34 +83,13 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         status.setTextSize(14);
         status.setPadding(0, padding, 0, 0);
 
-        if (!nativeLibraryLoaded) {
-            status.setText("Native library error:\n" + nativeLibraryError);
-        } else {
-            status.setText("TOD Android starting...");
-        }
+        status.setText(
+                "Native library error:\n" + nativeLibraryError
+        );
 
         tools.addView(status);
 
-        if (false) {
-            SurfaceView surfaceView = new SurfaceView(this);
-            surfaceHolder = surfaceView.getHolder();
-            surfaceHolder.setFormat(PixelFormat.RGBA_8888);
-            surfaceHolder.addCallback(this);
-
-            surfaceView.setOnLongClickListener(v -> {
-                tools.setVisibility(
-                        tools.getVisibility() == View.VISIBLE
-                                ? View.GONE : View.VISIBLE
-                );
-                return true;
-            });
-
-            root.addView(surfaceView,
-                    new FrameLayout.LayoutParams(
-                            FrameLayout.LayoutParams.MATCH_PARENT,
-                            FrameLayout.LayoutParams.MATCH_PARENT
-                    ));
-        }
+        // SurfaceView temporarily disabled for crash diagnosis.
 
         FrameLayout.LayoutParams toolsLayout =
                 new FrameLayout.LayoutParams(
@@ -127,10 +101,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         root.addView(tools, toolsLayout);
         setContentView(root);
 
-        tools.setVisibility(
-                nativeLibraryLoaded ? View.GONE : View.VISIBLE
-        );
-    }    private void enterImmersiveMode() {
+        tools.setVisibility(View.VISIBLE);
+    }
+    private void enterImmersiveMode() {
         Window window = getWindow();
 
         if (Build.VERSION.SDK_INT >= 30) {
@@ -159,35 +132,6 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
                             | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                             | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
             );
-        }
-    }
-
-    private void startNativeIfNeeded(SurfaceHolder holder) {
-        if (!nativeLibraryLoaded || nativeStarted) {
-            return;
-        }
-
-        try {
-            File gameData = new File(getFilesDir(), "game-data");
-
-            nativeHandle = nativeCreate(gameData.getAbsolutePath());
-
-            if (nativeHandle == 0) {
-                status.setText("Native engine could not start.");
-                return;
-            }
-
-            nativeStarted = true;
-            nativeSetSurface(nativeHandle, holder.getSurface());
-            nativeSetResumed(nativeHandle, resumed);
-
-            status.setText("TOD Android engine started.");
-            Log.i("TodActivity", "Native engine started");
-
-        } catch (Throwable error) {
-            nativeHandle = 0;
-            status.setText("Engine startup error:\n" + error);
-            Log.e("TodActivity", "Engine startup failed", error);
         }
     }
 
@@ -242,7 +186,9 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
         intent.setType("*/*");
 
         startActivityForResult(intent, PICK_NAZ);
-    }    @Override
+    }
+
+    @Override
     protected void onActivityResult(
             int requestCode,
             int resultCode,
@@ -339,28 +285,16 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             });
         });
     }
-
     @Override
     protected void onResume() {
         super.onResume();
         resumed = true;
         enterImmersiveMode();
-
-        long handle = nativeHandle;
-        if (handle != 0 && nativeLibraryLoaded) {
-            nativeSetResumed(handle, true);
-        }
     }
 
     @Override
     protected void onPause() {
         resumed = false;
-
-        long handle = nativeHandle;
-        if (handle != 0 && nativeLibraryLoaded) {
-            nativeSetResumed(handle, false);
-        }
-
         super.onPause();
     }
 
@@ -371,20 +305,14 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             surfaceHolder = null;
         }
 
-        long handle = nativeHandle;
         nativeHandle = 0;
-
-        if (handle != 0 && nativeLibraryLoaded) {
-            nativeDestroy(handle);
-        }
-
         ioExecutor.shutdownNow();
         super.onDestroy();
     }
 
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
-        // Native startup temporarily disabled for crash test.
+        // Native startup disabled for crash diagnosis.
     }
 
     @Override
@@ -394,18 +322,12 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
             int width,
             int height
     ) {
-        long handle = nativeHandle;
-        if (handle != 0) {
-            nativeResize(handle, width, height);
-        }
+        // Native rendering disabled for crash diagnosis.
     }
 
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
-        long handle = nativeHandle;
-        if (handle != 0) {
-            nativeSetSurface(handle, null);
-        }
+        // Native rendering disabled for crash diagnosis.
     }
 
     private static native String nativeValidateNaz(String gameDataPath);
