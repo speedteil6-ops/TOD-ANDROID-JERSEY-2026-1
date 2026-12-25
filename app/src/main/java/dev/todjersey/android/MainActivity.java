@@ -248,6 +248,38 @@ public final class MainActivity extends Activity
             nativeResize(nativeHandle, surfaceWidth, surfaceHeight);
         }
     }
+}
+
+@Override
+public void surfaceCreated(SurfaceHolder holder) {
+    surfaceAvailable = true;
+    attachSurface();
+}
+
+@Override
+public void surfaceChanged(
+        SurfaceHolder holder,
+        int format,
+        int width,
+        int height) {
+
+    surfaceWidth = width;
+    surfaceHeight = height;
+
+    if (nativeHandle != 0) {
+        nativeResize(nativeHandle, width, height);
+    }
+}
+
+    Surface surface = surfaceView.getHolder().getSurface();
+
+    if (surface != null && surface.isValid()) {
+        nativeSetSurface(nativeHandle, surface);
+
+        if (surfaceWidth > 0 && surfaceHeight > 0) {
+            nativeResize(nativeHandle, surfaceWidth, surfaceHeight);
+        }
+    }
     }
 
         Surface surface = surfaceView.getHolder().getSurface();
