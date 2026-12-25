@@ -133,12 +133,14 @@ private static native String nativeValidateTextures(String directory);
                     throw new Exception("Cannot finalize blocks.naz");
                 }
 
+                
             result = nativeValidateNaz(directory.getAbsolutePath())
-        + "\n\n"
-        + nativeValidateTextures(directory.getAbsolutePath())
-        + "\nFile size: " + copied + " bytes";
-        + "\n\n"
-        + nativeValidateModels(directory.getAbsolutePath())
+                    + "\n\n"
+                    + nativeValidateTextures(directory.getAbsolutePath())
+                    + "\n\n"
+                    + nativeValidateModels(directory.getAbsolutePath())
+                    + "\nFile size: " + copied + " bytes";
+
             } catch (Exception error) {
                 result = "Import failed:\n" + error.getMessage();
             } finally {
