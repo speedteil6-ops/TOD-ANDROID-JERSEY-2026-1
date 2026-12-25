@@ -2,7 +2,7 @@
 #include "assets/game_data.hpp"
 #include "assets/archive_readers.hpp"
 #include "assets/texture_asset_decoder.hpp"
-
+#include "assets/model_reader.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
@@ -270,7 +270,125 @@ Java_dev_todjersey_android_MainActivity_nativeValidateTextures(
     }
 }
 
-extern "C" JNIEXPORT jlong JNICALL
+
+extern "C" extern "C"  JNIEXPORT jstring JNICALL
+Java_dev_todjersey_android_MainActivity_nativeValidateModels(
+    JNIEnv* env, jclass, jstring directory) {
+
+    if (!directory) return env->NewStringUTF("Missing directory");
+
+    const char* chars = env->GetStringUTFChars(directory, nullptr);
+    if (!chars) return env->NewStringUTF("Cannot read directory");
+
+    std::string root(chars);
+    env->ReleaseStringUTFChars(directory, chars);
+
+    try {
+        tod::assets::GameData data(root);
+        auto archive = data.loadNaz("blocks.naz");
+
+        if (!archive.value) {
+            return env->NewStringUTF("Cannot load blocks.naz");
+        }
+
+        tod::assets::ModelReader reader;
+
+        std::size_t mainFiles = 0;
+        std::size_t indexedMain = 0;
+        std::size_t modelDescriptors = 0;
+        std::size_t checked = 0;
+        std::size_t parsed = 0;
+        std::size_t failed = 0;
+
+        std::uint64_t meshes = 0;
+        std::uint64_t vertices = 0;
+        std::uint64_t indices = 0;
+        std::uint64_t skinnedMeshes = 0;
+
+        std::ostringstream examples;
+
+        for (const auto& entry : archive.value->entries()) {
+            std::string lower = entry.path;
+            std::transform(lower.begin(), lower.end(), lower.begin(),
+                [](unsigned char c) {
+                    return static_cast<char>(std::tolower(c));
+                });
+
+            if (lower.size() < 5 ||
+                lower.compare(lower.size() - 5, 5, ".main") != 0) {
+                continue;
+            }
+
+            ++mainFiles;
+
+            auto main = data.loadMain(*archive.value, entry.path);
+            if (!main.value) continue;
+
+            tod::assets::ArchiveIssue issue;
+            auto assets = main.value->indexPcDescriptors(issue);
+            if (!assets) continue;
+
+            ++indexedMain;
+
+            for (const auto& asset : *assets) {
+                if (asset.type != tod::assets::MainAssetType::model) {
+                    continue;
+                }
+
+                ++modelDescriptors;
+
+                if (checked >= 32) continue;
+                ++checked;
+
+                tod::assets::ModelResource model;
+
+                if (!reader.read(*main.value, asset, model, issue)) {
+                    ++failed;
+                    continue;
+                }
+
+                ++parsed;
+                meshes += model.meshes.size();
+
+                for (const auto& mesh : model.meshes) {
+                    vertices += mesh.vertices.size();
+                    indices += mesh.indices.size();
+                    if (mesh.skinned) ++skinnedMeshes;
+                }
+
+                if (parsed <= 8) {
+                    if (parsed > 1) examples << "\n";
+                    examples << model.name
+                             << " | pivots " << model.pivots.size()
+                             << " | meshes " << model.meshes.size();
+                }
+            }
+        }
+
+        std::ostringstream result;
+        result << "MODEL TEST"
+               << "\nMAIN files: " << mainFiles
+               << "\nMAIN indexed: " << indexedMain
+               << "\nModel descriptors: " << modelDescriptors
+               << "\nChecked: " << checked
+               << "\nParsed: " << parsed
+               << "\nFailed: " << failed
+               << "\nMeshes: " << meshes
+               << "\nVertices: " << vertices
+               << "\nIndices: " << indices
+               << "\nSkinned meshes: " << skinnedMeshes;
+
+        if (parsed) result << "\nModels:\n" << examples.str();
+
+        return env->NewStringUTF(result.str().c_str());
+
+    } catch (const std::exception& error) {
+        return env->NewStringUTF(error.what());
+    } catch (...) {
+        return env->NewStringUTF("Unexpected model validation failure");
+    }
+}
+ JNIEXPORT jlong JNICALL
 Java_dev_todjersey_android_MainActivity_nativeCreate(
     JNIEnv* env, jclass, jstring directory) {
 
