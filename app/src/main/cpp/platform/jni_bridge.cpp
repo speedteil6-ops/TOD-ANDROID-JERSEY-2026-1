@@ -39,10 +39,14 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_dev_todjersey_android_MainActivity_nativeValidateNaz(
     JNIEnv* env, jclass, jstring directory) {
 
-    if (!directory) return env->NewStringUTF("Missing game-data directory");
+    if (!directory) {
+        return env->NewStringUTF("Missing game-data directory");
+    }
 
     const char* chars = env->GetStringUTFChars(directory, nullptr);
-    if (!chars) return env->NewStringUTF("Cannot read directory path");
+    if (!chars) {
+        return env->NewStringUTF("Cannot read directory path");
+    }
 
     std::string root(chars);
     env->ReleaseStringUTFChars(directory, chars);
@@ -66,6 +70,7 @@ Java_dev_todjersey_android_MainActivity_nativeValidateNaz(
 
         for (const auto& entry : loaded.value->entries()) {
             std::string lower = entry.path;
+
             std::transform(lower.begin(), lower.end(), lower.begin(),
                 [](unsigned char c) {
                     return static_cast<char>(std::tolower(c));
@@ -97,6 +102,7 @@ Java_dev_todjersey_android_MainActivity_nativeValidateNaz(
         }
 
         std::ostringstream result;
+
         result << (failedMain == 0 && mainCount > 0
                        ? "NAZ OK" : "NAZ PARTIAL")
                << "\nEntries: " << loaded.value->entries().size()
@@ -116,10 +122,14 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_dev_todjersey_android_MainActivity_nativeValidateTextures(
     JNIEnv* env, jclass, jstring directory) {
 
-    if (!directory) return env->NewStringUTF("Missing directory");
+    if (!directory) {
+        return env->NewStringUTF("Missing directory");
+    }
 
     const char* chars = env->GetStringUTFChars(directory, nullptr);
-    if (!chars) return env->NewStringUTF("Cannot read directory");
+    if (!chars) {
+        return env->NewStringUTF("Cannot read directory");
+    }
 
     std::string root(chars);
     env->ReleaseStringUTFChars(directory, chars);
@@ -149,20 +159,26 @@ Java_dev_todjersey_android_MainActivity_nativeValidateTextures(
             }
         }
 
-    std::ostringstream names;
-names << "MAIN FILES FOUND:";
-for (const auto& entry : archive.value->entries()) {
-    std::string lower = entry.path;
-    std::transform(lower.begin(), lower.end(), lower.begin(),
-        [](unsigned char c) {
-            return static_cast<char>(std::tolower(c));
-        });
-    if (lower.size() >= 5 &&
-        lower.compare(lower.size() - 5, 5, ".main") == 0) {
-        names << "\n" << entry.path;
-    }
-}
-return env->NewStringUTF(names.str().c_str());
+        if (sharedPath.empty()) {
+            std::ostringstream names;
+            names << "Shared.main not found"
+                  << "\nMAIN FILES FOUND:";
+
+            for (const auto& entry : archive.value->entries()) {
+                std::string lower = entry.path;
+
+                std::transform(lower.begin(), lower.end(), lower.begin(),
+                    [](unsigned char c) {
+                        return static_cast<char>(std::tolower(c));
+                    });
+
+                if (lower.size() >= 5 &&
+                    lower.compare(lower.size() - 5, 5, ".main") == 0) {
+                    names << "\n" << entry.path;
+                }
+            }
+
+            return env->NewStringUTF(names.str().c_str());
         }
 
         auto main = data.loadMain(*archive.value, sharedPath);
@@ -175,7 +191,8 @@ return env->NewStringUTF(names.str().c_str());
         auto assets = main.value->indexPcDescriptors(issue);
 
         if (!assets) {
-            return env->NewStringUTF("Cannot index shared.main descriptors");
+            return env->NewStringUTF(
+                "Cannot index shared.main descriptors");
         }
 
         std::size_t found = 0;
