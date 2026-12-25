@@ -1,7 +1,7 @@
 #include "platform/render_thread.hpp"
 #include "assets/game_data.hpp"
 #include "assets/archive_readers.hpp"
-
+#include "assets/texture_asset_decoder.hpp"
 #include <algorithm>
 #include <cctype>
 #include <sstream>
@@ -83,7 +83,96 @@ Java_dev_todjersey_android_MainActivity_nativeValidateNaz(JNIEnv* env, jclass, j
 }
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_dev_todjersey_android_MainActivity_nativeCreate(JNIEnv* env, jclass, jstring directory) {
+Java_dev_todjersey_android_MainActivity_nativeCreateextern "C" JNIEXPORT jstring JNICALL
+Java_dev_todjersey_android_MainActivity_nativeValidateTextures(
+    JNIEnv* env, jclass, jstring directory) {
+    if (!directory) return env->NewStringUTF("Missing directory");
+
+    const char* chars = env->GetStringUTFChars(directory, nullptr);
+    if (!chars) return env->NewStringUTF("Cannot read directory");
+
+    std::string root(chars);
+    env->ReleaseStringUTFChars(directory, chars);
+
+    try {
+        tod::assets::GameData data(root);
+        auto archive = data.loadNaz("blocks.naz");
+        if (!archive.value) return env->NewStringUTF("Cannot load blocks.naz");
+
+        std::string sharedPath;
+        for (const auto& entry : archive.value->entries()) {
+            std::string lower = entry.path;
+            std::transform(lower.begin(), lower.end(), lower.begin(),
+                [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+            if (lower.size() >= 11 &&
+                lower.compare(lower.size() - 11, 11, "shared.main") == 0) {
+                sharedPath = entry.path;
+                break;
+            }
+        }
+
+        if (sharedPath.empty())
+            return env->NewStringUTF("shared.main not found");
+
+        auto main = data.loadMain(*archive.value, sharedPath);
+        if (!main.value) return env->NewStringUTF("Cannot parse shared.main");
+
+        tod::assets::ArchiveIssue issue;
+        auto assets = main.value->indexPcDescriptors(issue);
+        if (!assets) return env->NewStringUTF("Cannot index shared.main descriptors");
+
+        std::size_t found = 0, resolved = 0, decoded = 0, failed = 0;
+        std::size_t bgra = 0, dxt1 = 0, other = 0;
+        std::size_t nextPayload = 0;
+        std::uint32_t firstWidth = 0, firstHeight = 0;
+
+        for (const auto& asset : *assets) {
+            if (asset.type != tod::assets::MainAssetType::texture) continue;
+            ++found;
+
+            std::size_t payloadIndex = 0;
+            tod::assets::TextureAssetInfo info{};
+            if (!tod::assets::resolveTexturePayload(
+                    *main.value, asset, nextPayload, payloadIndex, info, issue)) {
+                ++failed;
+                continue;
+            }
+            ++resolved;
+
+            if (info.format == 1) ++bgra;
+            else if (info.format == 7) ++dxt1;
+            else ++other;
+
+            tod::assets::RgbaImage image;
+            if (tod::assets::decodeTexturePayload(
+                    *main.value, payloadIndex, info, image, issue)) {
+                ++decoded;
+                if (firstWidth == 0) {
+                    firstWidth = info.width;
+                    firstHeight = info.height;
+                }
+            } else {
+                ++failed;
+            }
+        }
+
+        std::ostringstream result;
+        result << "TEXTURE TEST"
+               << "\nFound: " << found
+               << "\nResolved: " << resolved
+               << "\nDecoded: " << decoded
+               << "\nFailed: " << failed
+               << "\nBGRA format 1: " << bgra
+               << "\nDXT1 format 7: " << dxt1
+               << "\nOther formats: " << other
+               << "\nFirst size: " << firstWidth << "x" << firstHeight;
+
+        return env->NewStringUTF(result.str().c_str());
+    } catch (const std::exception& error) {
+        return env->NewStringUTF(error.what());
+    }
+}(JNIEnv* env, jclass, jstring directory) {
     if (!directory) {
         return 0;
     }
