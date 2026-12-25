@@ -49,15 +49,19 @@ public final class MainActivity extends Activity implements SurfaceHolder.Callba
     private static final int PICK_NAZ = 4102;
 
     @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        enterImmersiveMode();
+    @Override
+protected void onCreate(Bundle savedInstanceState) {
+    super.onCreate(savedInstanceState);
 
-        File gameData = new File(getFilesDir(), "game-data");
+    TextView test = new TextView(this);
+    test.setText("TOD diagnostic test");
+    test.setTextColor(0xffffffff);
+    test.setTextSize(20);
+    test.setGravity(android.view.Gravity.CENTER);
+    test.setBackgroundColor(0xff000000);
 
-        if (!gameData.isDirectory()) {
-            gameData.mkdirs();
-        }
+    setContentView(test);
+}
 
         copyBundledSharedMain(gameData);
 
