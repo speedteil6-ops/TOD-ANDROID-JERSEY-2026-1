@@ -2,22 +2,27 @@
 #include "assets/game_data.hpp"
 #include "assets/archive_readers.hpp"
 #include "assets/texture_asset_decoder.hpp"
+
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
+#include <exception>
+#include <limits>
+#include <memory>
+#include <mutex>
 #include <sstream>
+#include <string>
+#include <unordered_map>
+#include <utility>
 
 #include <android/log.h>
 #include <android/native_window_jni.h>
 #include <jni.h>
 
-#include <exception>
-#include <limits>
-#include <unordered_map>
-#include <utility>
-
 namespace {
 
 constexpr char kTag[] = "TodJni";
+
 std::mutex registryMutex;
 std::unordered_map<jlong, std::shared_ptr<tod::RenderThread>> renderers;
 jlong nextHandle = 1;
@@ -30,39 +35,59 @@ std::shared_ptr<tod::RenderThread> findRenderer(jlong handle) {
 
 } // namespace
 
-
 extern "C" JNIEXPORT jstring JNICALL
-Java_dev_todjersey_android_MainActivity_nativeValidateNaz(JNIEnv* env, jclass, jstring directory) {
+Java_dev_todjersey_android_MainActivity_nativeValidateNaz(
+    JNIEnv* env, jclass, jstring directory) {
+
     if (!directory) return env->NewStringUTF("Missing game-data directory");
+
     const char* chars = env->GetStringUTFChars(directory, nullptr);
     if (!chars) return env->NewStringUTF("Cannot read directory path");
+
     std::string root(chars);
     env->ReleaseStringUTFChars(directory, chars);
+
     try {
         tod::assets::GameData data(root);
         auto loaded = data.loadNaz("blocks.naz");
+
         if (!loaded.value) {
-            const char* reason = loaded.issue.message ? loaded.issue.message : "NAZ decoder rejected archive";
+            const char* reason = loaded.issue.message
+                ? loaded.issue.message : "NAZ decoder rejected archive";
             return env->NewStringUTF(reason);
         }
+
         std::size_t mainCount = 0;
         std::size_t parsedMain = 0;
         std::size_t failedMain = 0;
         std::uint64_t descriptors = 0;
+
         tod::assets::TodMainDecoder decoder;
+
         for (const auto& entry : loaded.value->entries()) {
             std::string lower = entry.path;
             std::transform(lower.begin(), lower.end(), lower.begin(),
-                [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            if (lower.size() < 5 || lower.compare(lower.size() - 5, 5, ".main") != 0) continue;
+                [](unsigned char c) {
+                    return static_cast<char>(std::tolower(c));
+                });
+
+            if (lower.size() < 5 ||
+                lower.compare(lower.size() - 5, 5, ".main") != 0) {
+                continue;
+            }
+
             ++mainCount;
+
             tod::assets::ArchiveIssue issue;
             auto source = loaded.value->openEntry(entry.path, issue);
+
             if (!source) {
                 ++failedMain;
                 continue;
             }
+
             auto main = decoder.decode(std::move(source), issue);
+
             if (main && main->header()) {
                 ++parsedMain;
                 descriptors += main->header()->fileCount;
@@ -70,22 +95,27 @@ Java_dev_todjersey_android_MainActivity_nativeValidateNaz(JNIEnv* env, jclass, j
                 ++failedMain;
             }
         }
+
         std::ostringstream result;
-        result << (failedMain == 0 && mainCount > 0 ? "NAZ OK" : "NAZ PARTIAL")
+        result << (failedMain == 0 && mainCount > 0
+                       ? "NAZ OK" : "NAZ PARTIAL")
                << "\nEntries: " << loaded.value->entries().size()
-               << "\nMAIN found: " << mainCount << "\nMAIN parsed: " << parsedMain
+               << "\nMAIN found: " << mainCount
+               << "\nMAIN parsed: " << parsedMain
                << "\nMAIN failed: " << failedMain
                << "\nResource descriptors: " << descriptors;
+
         return env->NewStringUTF(result.str().c_str());
+
     } catch (const std::exception& error) {
         return env->NewStringUTF(error.what());
     }
 }
 
-extern "C" JNIEXPORT jlong JNICALL
-Java_dev_todjersey_android_MainActivity_nativeCreateextern "C" JNIEXPORT jstring JNICALL
+extern "C" JNIEXPORT jstring JNICALL
 Java_dev_todjersey_android_MainActivity_nativeValidateTextures(
     JNIEnv* env, jclass, jstring directory) {
+
     if (!directory) return env->NewStringUTF("Missing directory");
 
     const char* chars = env->GetStringUTFChars(directory, nullptr);
@@ -97,13 +127,20 @@ Java_dev_todjersey_android_MainActivity_nativeValidateTextures(
     try {
         tod::assets::GameData data(root);
         auto archive = data.loadNaz("blocks.naz");
-        if (!archive.value) return env->NewStringUTF("Cannot load blocks.naz");
+
+        if (!archive.value) {
+            return env->NewStringUTF("Cannot load blocks.naz");
+        }
 
         std::string sharedPath;
+
         for (const auto& entry : archive.value->entries()) {
             std::string lower = entry.path;
+
             std::transform(lower.begin(), lower.end(), lower.begin(),
-                [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                [](unsigned char c) {
+                    return static_cast<char>(std::tolower(c));
+                });
 
             if (lower.size() >= 11 &&
                 lower.compare(lower.size() - 11, 11, "shared.main") == 0) {
@@ -112,42 +149,68 @@ Java_dev_todjersey_android_MainActivity_nativeValidateTextures(
             }
         }
 
-        if (sharedPath.empty())
+        if (sharedPath.empty()) {
             return env->NewStringUTF("shared.main not found");
+        }
 
         auto main = data.loadMain(*archive.value, sharedPath);
-        if (!main.value) return env->NewStringUTF("Cannot parse shared.main");
+
+        if (!main.value) {
+            return env->NewStringUTF("Cannot parse shared.main");
+        }
 
         tod::assets::ArchiveIssue issue;
         auto assets = main.value->indexPcDescriptors(issue);
-        if (!assets) return env->NewStringUTF("Cannot index shared.main descriptors");
 
-        std::size_t found = 0, resolved = 0, decoded = 0, failed = 0;
-        std::size_t bgra = 0, dxt1 = 0, other = 0;
+        if (!assets) {
+            return env->NewStringUTF("Cannot index shared.main descriptors");
+        }
+
+        std::size_t found = 0;
+        std::size_t resolved = 0;
+        std::size_t decoded = 0;
+        std::size_t failed = 0;
+        std::size_t bgra = 0;
+        std::size_t dxt1 = 0;
+        std::size_t other = 0;
         std::size_t nextPayload = 0;
-        std::uint32_t firstWidth = 0, firstHeight = 0;
+
+        std::uint32_t firstWidth = 0;
+        std::uint32_t firstHeight = 0;
 
         for (const auto& asset : *assets) {
-            if (asset.type != tod::assets::MainAssetType::texture) continue;
+            if (asset.type != tod::assets::MainAssetType::texture) {
+                continue;
+            }
+
             ++found;
 
             std::size_t payloadIndex = 0;
             tod::assets::TextureAssetInfo info{};
+
             if (!tod::assets::resolveTexturePayload(
-                    *main.value, asset, nextPayload, payloadIndex, info, issue)) {
+                    *main.value, asset, nextPayload,
+                    payloadIndex, info, issue)) {
                 ++failed;
                 continue;
             }
+
             ++resolved;
 
-            if (info.format == 1) ++bgra;
-            else if (info.format == 7) ++dxt1;
-            else ++other;
+            if (info.format == 1) {
+                ++bgra;
+            } else if (info.format == 7) {
+                ++dxt1;
+            } else {
+                ++other;
+            }
 
             tod::assets::RgbaImage image;
+
             if (tod::assets::decodeTexturePayload(
                     *main.value, payloadIndex, info, image, issue)) {
                 ++decoded;
+
                 if (firstWidth == 0) {
                     firstWidth = info.width;
                     firstHeight = info.height;
@@ -158,6 +221,7 @@ Java_dev_todjersey_android_MainActivity_nativeValidateTextures(
         }
 
         std::ostringstream result;
+
         result << "TEXTURE TEST"
                << "\nFound: " << found
                << "\nResolved: " << resolved
@@ -166,96 +230,130 @@ Java_dev_todjersey_android_MainActivity_nativeValidateTextures(
                << "\nBGRA format 1: " << bgra
                << "\nDXT1 format 7: " << dxt1
                << "\nOther formats: " << other
-               << "\nFirst size: " << firstWidth << "x" << firstHeight;
+               << "\nFirst size: " << firstWidth
+               << "x" << firstHeight;
 
         return env->NewStringUTF(result.str().c_str());
+
     } catch (const std::exception& error) {
         return env->NewStringUTF(error.what());
     }
-}(JNIEnv* env, jclass, jstring directory) {
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_dev_todjersey_android_MainActivity_nativeCreate(
+    JNIEnv* env, jclass, jstring directory) {
+
     if (!directory) {
         return 0;
     }
+
     try {
         const auto releaseChars = [env, directory](const char* chars) {
             env->ReleaseStringUTFChars(directory, chars);
         };
+
         std::unique_ptr<const char, decltype(releaseChars)> chars(
             env->GetStringUTFChars(directory, nullptr), releaseChars);
+
         if (!chars) {
             return 0;
         }
+
         auto renderer = std::make_shared<tod::RenderThread>(chars.get());
 
         std::lock_guard lock(registryMutex);
+
         if (nextHandle == std::numeric_limits<jlong>::max()) {
             return 0;
         }
+
         const jlong handle = nextHandle++;
         renderers.emplace(handle, std::move(renderer));
+
         return handle;
+
     } catch (const std::exception& error) {
-        __android_log_print(ANDROID_LOG_ERROR, kTag, "Could not start renderer: %s", error.what());
+        __android_log_print(
+            ANDROID_LOG_ERROR, kTag,
+            "Could not start renderer: %s", error.what());
         return 0;
     }
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_dev_todjersey_android_MainActivity_nativeSetSurface(JNIEnv* env, jclass, jlong handle,
-                                                        jobject surface) {
+Java_dev_todjersey_android_MainActivity_nativeSetSurface(
+    JNIEnv* env, jclass, jlong handle, jobject surface) {
+
     const auto renderer = findRenderer(handle);
+
     if (!renderer) {
         return;
     }
 
     tod::WindowRef window;
+
     try {
         if (surface) {
-            // fromSurface returns one owned reference, adopted by the shared pointer.
             if (auto* raw = ANativeWindow_fromSurface(env, surface)) {
                 window = tod::WindowRef(raw, ANativeWindow_release);
             } else {
-                __android_log_print(ANDROID_LOG_WARN, kTag, "Could not acquire surface window");
+                __android_log_print(
+                    ANDROID_LOG_WARN, kTag,
+                    "Could not acquire surface window");
             }
         }
     } catch (const std::exception& error) {
-        __android_log_print(ANDROID_LOG_ERROR, kTag, "Could not retain native window: %s", error.what());
+        __android_log_print(
+            ANDROID_LOG_ERROR, kTag,
+            "Could not retain native window: %s", error.what());
     }
+
     renderer->setWindow(std::move(window));
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_dev_todjersey_android_MainActivity_nativeResize(JNIEnv*, jclass, jlong handle,
-                                                     jint width, jint height) {
+Java_dev_todjersey_android_MainActivity_nativeResize(
+    JNIEnv*, jclass, jlong handle, jint width, jint height) {
+
     if (const auto renderer = findRenderer(handle)) {
         renderer->resize(width, height);
     }
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_dev_todjersey_android_MainActivity_nativeSetResumed(JNIEnv*, jclass, jlong handle,
-                                                         jboolean resumed) {
+Java_dev_todjersey_android_MainActivity_nativeSetResumed(
+    JNIEnv*, jclass, jlong handle, jboolean resumed) {
+
     if (const auto renderer = findRenderer(handle)) {
         renderer->setResumed(resumed == JNI_TRUE);
     }
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_dev_todjersey_android_MainActivity_nativeReloadResources(JNIEnv*, jclass, jlong handle) {
+Java_dev_todjersey_android_MainActivity_nativeReloadResources(
+    JNIEnv*, jclass, jlong handle) {
+
     if (const auto renderer = findRenderer(handle)) {
         renderer->reloadResources();
     }
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_dev_todjersey_android_MainActivity_nativeDestroy(JNIEnv*, jclass, jlong handle) {
+Java_dev_todjersey_android_MainActivity_nativeDestroy(
+    JNIEnv*, jclass, jlong handle) {
+
     std::shared_ptr<tod::RenderThread> renderer;
+
     {
         std::lock_guard lock(registryMutex);
+
         const auto found = renderers.find(handle);
+
         if (found == renderers.end()) {
             return;
         }
+
         renderer = std::move(found->second);
         renderers.erase(found);
     }
