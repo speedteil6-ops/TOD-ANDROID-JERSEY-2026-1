@@ -33,7 +33,8 @@ public final class MainActivity extends Activity
     private boolean surfaceAvailable = false;
     private boolean resumed = false;
     private boolean nativeLoaded = false;
-
+    private int surfaceWidth = 0;
+    private int surfaceHeight = 0;
     private final ExecutorService ioExecutor =
             Executors.newSingleThreadExecutor();
 
@@ -234,9 +235,20 @@ public final class MainActivity extends Activity
     }
 
     private void attachSurface() {
-        if (nativeHandle == 0 || !surfaceAvailable) {
-            return;
+    if (nativeHandle == 0 || !surfaceAvailable) {
+        return;
+    }
+
+    Surface surface = surfaceView.getHolder().getSurface();
+
+    if (surface != null && surface.isValid()) {
+        nativeSetSurface(nativeHandle, surface);
+
+        if (surfaceWidth > 0 && surfaceHeight > 0) {
+            nativeResize(nativeHandle, surfaceWidth, surfaceHeight);
         }
+    }
+    }
 
         Surface surface = surfaceView.getHolder().getSurface();
 
@@ -252,15 +264,18 @@ public final class MainActivity extends Activity
     }
 
     @Override
-    public void surfaceChanged(
-            SurfaceHolder holder,
-            int format,
-            int width,
-            int height) {
+public void surfaceChanged(
+        SurfaceHolder holder,
+        int format,
+        int width,
+        int height) {
 
-        if (nativeHandle != 0) {
-            nativeResize(nativeHandle, width, height);
-        }
+    surfaceWidth = width;
+    surfaceHeight = height;
+
+    if (nativeHandle != 0) {
+        nativeResize(nativeHandle, width, height);
+    }
     }
 
     @Override
