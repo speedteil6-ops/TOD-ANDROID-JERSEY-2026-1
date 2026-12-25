@@ -4,6 +4,7 @@ add_library(tod_archive_core STATIC
     resource_pipeline.cpp
     model_reader.cpp
     dxt1_decoder.cpp
+    texture_asset_decoder.cpp
     naz_reader.cpp
     vfs.cpp
 )
