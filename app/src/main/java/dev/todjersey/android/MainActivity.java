@@ -5,8 +5,13 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.Gravity;
+import android.view.Surface;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.io.File;
@@ -15,50 +20,85 @@ import java.io.InputStream;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-public final class MainActivity extends Activity {
+public final class MainActivity extends Activity
+        implements SurfaceHolder.Callback {
 
     private static final int PICK_NAZ = 4102;
 
+    private SurfaceView surfaceView;
     private TextView status;
     private Button importButton;
+
+    private long nativeHandle = 0;
+    private boolean surfaceAvailable = false;
+    private boolean resumed = false;
+    private boolean nativeLoaded = false;
 
     private final ExecutorService ioExecutor =
             Executors.newSingleThreadExecutor();
 
     private static native String nativeValidateNaz(String directory);
-private static native String nativeValidateTextures(String directory);
+    private static native String nativeValidateTextures(String directory);
     private static native String nativeValidateModels(String directory);
+
+    private static native long nativeCreate(String directory);
+    private static native void nativeSetSurface(long handle, Surface surface);
+    private static native void nativeResize(long handle, int width, int height);
+    private static native void nativeSetResumed(long handle, boolean resumed);
+    private static native void nativeDestroy(long handle);
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setGravity(Gravity.CENTER);
-        root.setPadding(32, 32, 32, 32);
-        root.setBackgroundColor(0xff000000);
+        try {
+            System.loadLibrary("tod_android");
+            nativeLoaded = true;
+        } catch (UnsatisfiedLinkError error) {
+            nativeLoaded = false;
+        }
+
+        FrameLayout root = new FrameLayout(this);
+
+        surfaceView = new SurfaceView(this);
+        surfaceView.getHolder().addCallback(this);
+
+        root.addView(surfaceView,
+                new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT));
+
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(16, 12, 16, 12);
+        panel.setBackgroundColor(0xdd101820);
 
         importButton = new Button(this);
         importButton.setText("Import blocks.naz");
-        root.addView(importButton);
+        panel.addView(importButton);
+
+        ScrollView scroll = new ScrollView(this);
 
         status = new TextView(this);
         status.setTextColor(0xffffffff);
-        status.setTextSize(17);
-        status.setPadding(0, 24, 0, 0);
-        status.setText("Native library loading...");
+        status.setTextSize(12);
+        status.setText(nativeLoaded
+                ? "Native library loaded. Import blocks.naz."
+                : "Native library loading failed.");
 
-        root.addView(status);
+        scroll.addView(status);
+        panel.addView(scroll);
+
+        FrameLayout.LayoutParams panelParams =
+                new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.WRAP_CONTENT,
+                        Gravity.TOP);
+
+        root.addView(panel, panelParams);
         setContentView(root);
 
-        try {
-            System.loadLibrary("tod_android");
-            status.setText("Native library loaded OK.\nSelect blocks.naz.");
-        } catch (UnsatisfiedLinkError error) {
-            status.setText("Native loading failed:\n" + error.getMessage());
-            importButton.setEnabled(false);
-        }
-
+        importButton.setEnabled(nativeLoaded);
         importButton.setOnClickListener(v -> chooseNaz());
     }
 
@@ -74,6 +114,7 @@ private static native String nativeValidateTextures(String directory);
             int requestCode,
             int resultCode,
             Intent data) {
+
         super.onActivityResult(requestCode, resultCode, data);
 
         if (requestCode != PICK_NAZ
@@ -89,6 +130,7 @@ private static native String nativeValidateTextures(String directory);
 
         ioExecutor.execute(() -> {
             String result;
+            boolean imported = false;
 
             File directory = new File(getFilesDir(), "game-data");
             File temporary = new File(directory, "blocks.naz.part");
@@ -133,13 +175,14 @@ private static native String nativeValidateTextures(String directory);
                     throw new Exception("Cannot finalize blocks.naz");
                 }
 
-                
-            result = nativeValidateNaz(directory.getAbsolutePath())
-                    + "\n\n"
-                    + nativeValidateTextures(directory.getAbsolutePath())
-                    + "\n\n"
-                    + nativeValidateModels(directory.getAbsolutePath())
-                    + "\nFile size: " + copied + " bytes";
+                result = nativeValidateNaz(directory.getAbsolutePath())
+                        + "\n\n"
+                        + nativeValidateTextures(directory.getAbsolutePath())
+                        + "\n\n"
+                        + nativeValidateModels(directory.getAbsolutePath())
+                        + "\nFile size: " + copied + " bytes";
+
+                imported = true;
 
             } catch (Exception error) {
                 result = "Import failed:\n" + error.getMessage();
@@ -148,16 +191,115 @@ private static native String nativeValidateTextures(String directory);
             }
 
             final String message = result;
+            final boolean success = imported;
 
             runOnUiThread(() -> {
                 status.setText(message);
                 importButton.setEnabled(true);
+
+                if (success) {
+                    startRenderer(directory);
+                }
             });
         });
     }
 
+    private void startRenderer(File directory) {
+        if (!nativeLoaded) {
+            status.setText("Native library is not loaded.");
+            return;
+        }
+
+        if (nativeHandle != 0) {
+            nativeDestroy(nativeHandle);
+            nativeHandle = 0;
+        }
+
+        status.append("\n\nStarting 3D renderer...");
+
+        nativeHandle = nativeCreate(directory.getAbsolutePath());
+
+        if (nativeHandle == 0) {
+            status.append("\nRenderer creation failed.");
+            return;
+        }
+
+        status.append("\nRenderer created.");
+
+        if (surfaceAvailable) {
+            attachSurface();
+        }
+
+        nativeSetResumed(nativeHandle, resumed);
+    }
+
+    private void attachSurface() {
+        if (nativeHandle == 0 || !surfaceAvailable) {
+            return;
+        }
+
+        Surface surface = surfaceView.getHolder().getSurface();
+
+        if (surface != null && surface.isValid()) {
+            nativeSetSurface(nativeHandle, surface);
+        }
+    }
+
+    @Override
+    public void surfaceCreated(SurfaceHolder holder) {
+        surfaceAvailable = true;
+        attachSurface();
+    }
+
+    @Override
+    public void surfaceChanged(
+            SurfaceHolder holder,
+            int format,
+            int width,
+            int height) {
+
+        if (nativeHandle != 0) {
+            nativeResize(nativeHandle, width, height);
+        }
+    }
+
+    @Override
+    public void surfaceDestroyed(SurfaceHolder holder) {
+        surfaceAvailable = false;
+
+        if (nativeHandle != 0) {
+            nativeSetSurface(nativeHandle, null);
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        resumed = true;
+
+        if (nativeHandle != 0) {
+            nativeSetResumed(nativeHandle, true);
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        resumed = false;
+
+        if (nativeHandle != 0) {
+            nativeSetResumed(nativeHandle, false);
+        }
+
+        super.onPause();
+    }
+
     @Override
     protected void onDestroy() {
+        if (nativeHandle != 0) {
+            nativeDestroy(nativeHandle);
+            nativeHandle = 0;
+        }
+
         ioExecutor.shutdownNow();
         super.onDestroy();
     }
