@@ -26,7 +26,7 @@ public final class MainActivity extends Activity {
             Executors.newSingleThreadExecutor();
 
     private static native String nativeValidateNaz(String directory);
-
+private static native String nativeValidateTextures(String directory);
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -132,8 +132,10 @@ public final class MainActivity extends Activity {
                     throw new Exception("Cannot finalize blocks.naz");
                 }
 
-                result = nativeValidateNaz(directory.getAbsolutePath())
-                        + "\nFile size: " + copied + " bytes";
+            result = nativeValidateNaz(directory.getAbsolutePath())
+        + "\n\n"
+        + nativeValidateTextures(directory.getAbsolutePath())
+        + "\nFile size: " + copied + " bytes";
 
             } catch (Exception error) {
                 result = "Import failed:\n" + error.getMessage();
