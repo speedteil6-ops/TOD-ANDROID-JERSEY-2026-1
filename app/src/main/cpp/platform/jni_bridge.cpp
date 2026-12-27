@@ -30,11 +30,7 @@ jlong nextHandle = 1;
 
 std::shared_ptr<tod::RenderThread> findRenderer(jlong handle) {
     std::lock_guard lock(registryMutex);
-    const auto found = renderers.find(handle);
-    return found == renderers.end() ? nullptr : found->second;
-}
-
-} // namespace
+    
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_dev_todjersey_android_MainActivity_nativeValidateNaz(
