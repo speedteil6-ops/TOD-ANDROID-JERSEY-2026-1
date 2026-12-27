@@ -622,7 +622,7 @@ bool ModelReader::read(const ByteSource& info, std::uint64_t modelInfoOffset,
         output.pivots.reserve(static_cast<std::size_t>(pivotCountSigned));
         for (std::int32_t i = 0; i < pivotCountSigned; ++i) {
             const auto pivotOffset =
-                pivotList + std::uint64_t{i} * kPivotStride;
+                pivotList + static_cast<std::uint64_t>(i) * kPivotStride;
             ModelPivot pivot;
 
             for (std::size_t axis = 0; axis < 3; ++axis) {
