@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -91,7 +92,7 @@ Quat multiply(Quat a, Quat b) noexcept {
     return normalize({
         a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
         a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
-        a.w * b.z + a.x * b.y + a.y * b.w + a.z * b.x,
+        a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
         a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z
     });
 }
@@ -538,11 +539,23 @@ void main() {
 
 GLuint compileShader(
     GLenum type,
-    const char* source) noexcept {
+    const char* source,
+    char* errorOutput,
+    std::size_t errorCapacity) noexcept {
 
     GLuint shader = glCreateShader(type);
 
-    if (!shader) return 0;
+    if (!shader) {
+        if (errorOutput && errorCapacity > 0) {
+            std::snprintf(
+                errorOutput,
+                errorCapacity,
+                "%s",
+                "glCreateShader returned 0");
+        }
+
+        return 0;
+    }
 
     glShaderSource(shader, 1, &source, nullptr);
     glCompileShader(shader);
@@ -554,18 +567,34 @@ GLuint compileShader(
     if (status == GL_TRUE) return shader;
 
     char log[1024]{};
+    GLsizei logLength = 0;
 
     glGetShaderInfoLog(
         shader,
-        sizeof(log),
-        nullptr,
+        static_cast<GLsizei>(sizeof(log)),
+        &logLength,
         log);
+
+    const char* shaderName =
+        type == GL_VERTEX_SHADER
+            ? "VERTEX_SHADER_COMPILE_FAILED"
+            : "FRAGMENT_SHADER_COMPILE_FAILED";
+
+    if (errorOutput && errorCapacity > 0) {
+        std::snprintf(
+            errorOutput,
+            errorCapacity,
+            "%s: %.900s",
+            shaderName,
+            log[0] ? log : "No compiler log returned");
+    }
 
     __android_log_print(
         ANDROID_LOG_ERROR,
         kTag,
-        "Shader error: %s",
-        log);
+        "%s: %s",
+        shaderName,
+        log[0] ? log : "No compiler log returned");
 
     glDeleteShader(shader);
 
@@ -578,22 +607,32 @@ public:
         : meshes_(std::move(meshes)) {}
 
     const char* graphicsError() const noexcept override {
+        if (shaderError_[0] != '\0') {
+            return shaderError_;
+        }
+
         return graphicsError_;
     }
 
     bool createGraphics() noexcept override {
         graphicsError_ = "GRAPHICS_CREATE_FAILED";
+        shaderError_[0] = '\0';
 
-        const GLuint vs =
-            compileShader(GL_VERTEX_SHADER, kVertexShader);
+        const GLuint vs = compileShader(
+            GL_VERTEX_SHADER,
+            kVertexShader,
+            shaderError_,
+            sizeof(shaderError_));
 
         if (!vs) {
-            graphicsError_ = "VERTEX_SHADER_COMPILE_FAILED";
             return false;
         }
 
-        const GLuint fs =
-            compileShader(GL_FRAGMENT_SHADER, kFragmentShader);
+        const GLuint fs = compileShader(
+            GL_FRAGMENT_SHADER,
+            kFragmentShader,
+            shaderError_,
+            sizeof(shaderError_));
 
         if (!fs) {
             graphicsError_ = "FRAGMENT_SHADER_COMPILE_FAILED";
@@ -916,6 +955,7 @@ private:
     }
 
     const char* graphicsError_ = "GRAPHICS_CREATE_FAILED";
+    char shaderError_[1024]{};
 
     std::vector<CpuMesh> meshes_;
     std::vector<GpuMesh> gpuMeshes_;
