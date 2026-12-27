@@ -14,12 +14,14 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
 
- namespace tod {
+namespace tod {
 #define graphicsError_ graphicsStatus_
+
 namespace {
 
 constexpr char kTag[] = "TodModelPreview";
@@ -88,7 +90,7 @@ Quat multiply(Quat a, Quat b) noexcept {
     return normalize({
         a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
         a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
-        a.w * b.z + a.x * b.y + a.y * b.w + a.z * b.x,
+        a.w * b.z + a.x * b.w + a.y * b.x - a.x * b.y,
         a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z
     });
 }
@@ -142,6 +144,7 @@ struct GpuMesh {
     GLuint vertexBuffer = 0;
     GLuint indexBuffer = 0;
     GLuint texture = 0;
+    std::int32_t textureIndex = -1;
     GLsizei count = 0;
     GLenum primitive = GL_TRIANGLES;
     bool indexed = false;
@@ -214,6 +217,7 @@ bool buildWorldTransforms(
     for (std::size_t i = 0; i < count; ++i) {
         if (!visit(i)) return false;
     }
+
     return true;
 }
 
@@ -231,6 +235,7 @@ bool prepareGeometry(
         std::numeric_limits<float>::max(),
         std::numeric_limits<float>::max()
     };
+
     Vec3 maximum{
         -std::numeric_limits<float>::max(),
         -std::numeric_limits<float>::max(),
@@ -257,6 +262,7 @@ bool prepareGeometry(
                 vertex.position[1],
                 vertex.position[2]
             };
+
             const Vec3 localNormal{
                 vertex.normal[0],
                 vertex.normal[1],
@@ -265,6 +271,7 @@ bool prepareGeometry(
 
             const Vec3 position =
                 transformPoint(transform, localPosition);
+
             const Vec3 normal =
                 normalize(rotate(transform.rotation, localNormal));
 
@@ -277,6 +284,7 @@ bool prepareGeometry(
             minimum.x = std::min(minimum.x, position.x);
             minimum.y = std::min(minimum.y, position.y);
             minimum.z = std::min(minimum.z, position.z);
+
             maximum.x = std::max(maximum.x, position.x);
             maximum.y = std::max(maximum.y, position.y);
             maximum.z = std::max(maximum.z, position.z);
@@ -295,6 +303,7 @@ bool prepareGeometry(
 
     const Vec3 center = mul(add(minimum, maximum), 0.5F);
     const Vec3 extent = sub(maximum, minimum);
+
     const float largest = std::max({
         extent.x, extent.y, extent.z
     });
@@ -353,11 +362,13 @@ bool loadModelTextures(
                 textureInfo,
                 issue)) {
             ++failed;
+
             __android_log_print(
                 ANDROID_LOG_WARN,
                 kTag,
                 "Texture payload resolve failed: %s",
                 issue.message ? issue.message : "unknown");
+
             continue;
         }
 
@@ -378,12 +389,14 @@ bool loadModelTextures(
                     output[i],
                     issue)) {
                 ++failed;
+
                 __android_log_print(
                     ANDROID_LOG_WARN,
                     kTag,
                     "Texture decode failed for %s: %s",
                     asset.name.c_str(),
                     issue.message ? issue.message : "unknown");
+
                 break;
             }
 
@@ -411,6 +424,7 @@ bool loadFirstModel(
 
     try {
         auto archive = data.loadNaz("blocks.naz");
+
         if (!archive.value) {
             __android_log_print(
                 ANDROID_LOG_ERROR, kTag, "Could not open blocks.naz");
@@ -421,6 +435,7 @@ bool loadFirstModel(
 
         for (const auto& entry : archive.value->entries()) {
             std::string path = entry.path;
+
             std::transform(
                 path.begin(), path.end(), path.begin(),
                 [](unsigned char c) {
@@ -445,12 +460,14 @@ bool loadFirstModel(
                 }
 
                 assets::ModelResource candidate;
+
                 if (!reader.read(
                         *main.value, asset, candidate, issue)) {
                     continue;
                 }
 
                 bool hasVertices = false;
+
                 for (const auto& mesh : candidate.meshes) {
                     if (!mesh.vertices.empty()) {
                         hasVertices = true;
@@ -480,6 +497,7 @@ bool loadFirstModel(
 
         __android_log_print(
             ANDROID_LOG_ERROR, kTag, "No readable model found");
+
     } catch (...) {
         __android_log_print(
             ANDROID_LOG_ERROR, kTag, "Model loading exception");
@@ -490,20 +508,27 @@ bool loadFirstModel(
 
 GLenum primitiveToGl(
     assets::ModelPrimitive primitive) noexcept {
+
     switch (primitive) {
         case assets::ModelPrimitive::triangleStrip:
             return GL_TRIANGLE_STRIP;
+
         case assets::ModelPrimitive::triangleList:
             return GL_TRIANGLES;
+
         case assets::ModelPrimitive::triangleFan:
             return GL_TRIANGLE_FAN;
+
         case assets::ModelPrimitive::pointList:
             return GL_POINTS;
+
         case assets::ModelPrimitive::lineList:
             return GL_LINES;
+
         case assets::ModelPrimitive::lineStrip:
             return GL_LINE_STRIP;
     }
+
     return GL_TRIANGLES;
 }
 
@@ -552,6 +577,7 @@ void main() {
     );
 
     float aspect = max(uAspect, 0.1);
+
     vec2 fit = vec2(
         min(1.0, aspect),
         min(1.0, 1.0 / aspect)
@@ -604,6 +630,7 @@ GLuint compileShader(
     std::size_t errorCapacity) noexcept {
 
     GLuint shader = glCreateShader(type);
+
     if (!shader) {
         if (errorOutput && errorCapacity > 0) {
             std::snprintf(
@@ -618,6 +645,7 @@ GLuint compileShader(
 
     GLint status = GL_FALSE;
     glGetShaderiv(shader, GL_COMPILE_STATUS, &status);
+
     if (status == GL_TRUE) return shader;
 
     char log[1024]{};
@@ -648,13 +676,19 @@ class ModelPreviewEngine final : public Engine {
 public:
     ModelPreviewEngine(
         std::vector<CpuMesh> meshes,
-        std::vector<assets::RgbaImage> textures)
+        std::vector<assets::RgbaImage> textures,
+        std::vector<std::string> textureNames)
         : meshes_(std::move(meshes)),
-          textures_(std::move(textures)) {}
+          textures_(std::move(textures)),
+          textureNames_(std::move(textureNames)) {}
 
     const char* graphicsError() const noexcept override {
         if (shaderError_[0] != '\0') return shaderError_;
         return graphicsError_;
+    }
+
+    const char* diagnostics() const noexcept override {
+        return diagnostics_.empty() ? nullptr : diagnostics_.c_str();
     }
 
     bool createGraphics() noexcept override {
@@ -664,11 +698,13 @@ public:
         const GLuint vs = compileShader(
             GL_VERTEX_SHADER, kVertexShader,
             shaderError_, sizeof(shaderError_));
+
         if (!vs) return false;
 
         const GLuint fs = compileShader(
             GL_FRAGMENT_SHADER, kFragmentShader,
             shaderError_, sizeof(shaderError_));
+
         if (!fs) {
             graphicsError_ = "FRAGMENT_SHADER_COMPILE_FAILED";
             glDeleteShader(vs);
@@ -676,6 +712,7 @@ public:
         }
 
         program_ = glCreateProgram();
+
         if (!program_) {
             graphicsError_ = "PROGRAM_CREATE_FAILED";
             glDeleteShader(vs);
@@ -686,18 +723,23 @@ public:
         glAttachShader(program_, vs);
         glAttachShader(program_, fs);
         glLinkProgram(program_);
+
         glDeleteShader(vs);
         glDeleteShader(fs);
 
         GLint linked = GL_FALSE;
         glGetProgramiv(program_, GL_LINK_STATUS, &linked);
+
         if (linked != GL_TRUE) {
             char log[1024]{};
+
             glGetProgramInfoLog(
                 program_, sizeof(log), nullptr, log);
+
             __android_log_print(
                 ANDROID_LOG_ERROR, kTag,
                 "Program link error: %s", log);
+
             graphicsError_ = "PROGRAM_LINK_FAILED";
             releaseGraphics();
             return false;
@@ -705,10 +747,13 @@ public:
 
         angleLocation_ =
             glGetUniformLocation(program_, "uAngle");
+
         aspectLocation_ =
             glGetUniformLocation(program_, "uAspect");
+
         textureLocation_ =
             glGetUniformLocation(program_, "uTexture");
+
         hasTextureLocation_ =
             glGetUniformLocation(program_, "uHasTexture");
 
@@ -743,17 +788,23 @@ public:
 
             GLuint texture = 0;
             glGenTextures(1, &texture);
+
             if (!texture) continue;
 
             glBindTexture(GL_TEXTURE_2D, texture);
+
             glTexParameteri(
                 GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+
             glTexParameteri(
                 GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
             glTexParameteri(
                 GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+
             glTexParameteri(
                 GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+
             glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 
             glTexImage2D(
@@ -768,11 +819,13 @@ public:
                 image.pixels.data());
 
             const GLenum error = glGetError();
+
             if (error != GL_NO_ERROR) {
                 __android_log_print(
                     ANDROID_LOG_WARN, kTag,
                     "Texture upload failed index=%zu error=0x%04x",
                     i, error);
+
                 glDeleteTextures(1, &texture);
                 continue;
             }
@@ -822,8 +875,10 @@ public:
             }
 
             GpuMesh gpu;
+            gpu.textureIndex = source.textureIndex;
             gpu.primitive = primitiveToGl(source.primitive);
             gpu.indexed = !source.indices.empty();
+
             gpu.count = static_cast<GLsizei>(
                 gpu.indexed
                     ? source.indices.size()
@@ -842,9 +897,11 @@ public:
 
             if (!gpu.vao || !gpu.vertexBuffer) {
                 if (gpu.vao) glDeleteVertexArrays(1, &gpu.vao);
+
                 if (gpu.vertexBuffer) {
                     glDeleteBuffers(1, &gpu.vertexBuffer);
                 }
+
                 graphicsError_ = "GPU_OBJECT_CREATE_FAILED";
                 releaseGraphics();
                 return false;
@@ -852,6 +909,7 @@ public:
 
             glBindVertexArray(gpu.vao);
             glBindBuffer(GL_ARRAY_BUFFER, gpu.vertexBuffer);
+
             glBufferData(
                 GL_ARRAY_BUFFER,
                 static_cast<GLsizeiptr>(
@@ -860,6 +918,7 @@ public:
                 GL_STATIC_DRAW);
 
             glEnableVertexAttribArray(0);
+
             glVertexAttribPointer(
                 0, 3, GL_FLOAT, GL_FALSE,
                 sizeof(GpuVertex),
@@ -867,6 +926,7 @@ public:
                     offsetof(GpuVertex, position)));
 
             glEnableVertexAttribArray(1);
+
             glVertexAttribPointer(
                 1, 3, GL_FLOAT, GL_FALSE,
                 sizeof(GpuVertex),
@@ -874,6 +934,7 @@ public:
                     offsetof(GpuVertex, normal)));
 
             glEnableVertexAttribArray(2);
+
             glVertexAttribPointer(
                 2, 2, GL_FLOAT, GL_FALSE,
                 sizeof(GpuVertex),
@@ -882,9 +943,11 @@ public:
 
             if (gpu.indexed) {
                 glGenBuffers(1, &gpu.indexBuffer);
+
                 if (!gpu.indexBuffer) {
                     glDeleteBuffers(1, &gpu.vertexBuffer);
                     glDeleteVertexArrays(1, &gpu.vao);
+
                     graphicsError_ = "INDEX_BUFFER_CREATE_FAILED";
                     releaseGraphics();
                     return false;
@@ -892,6 +955,7 @@ public:
 
                 glBindBuffer(
                     GL_ELEMENT_ARRAY_BUFFER, gpu.indexBuffer);
+
                 glBufferData(
                     GL_ELEMENT_ARRAY_BUFFER,
                     static_cast<GLsizeiptr>(
@@ -902,6 +966,7 @@ public:
             }
 
             const GLenum error = glGetError();
+
             if (error != GL_NO_ERROR) {
                 __android_log_print(
                     ANDROID_LOG_ERROR, kTag,
@@ -910,6 +975,7 @@ public:
                 if (gpu.indexBuffer) {
                     glDeleteBuffers(1, &gpu.indexBuffer);
                 }
+
                 glDeleteBuffers(1, &gpu.vertexBuffer);
                 glDeleteVertexArrays(1, &gpu.vao);
 
@@ -931,10 +997,55 @@ public:
             return false;
         }
 
+        std::size_t decodedTextures = 0;
+
+        for (const auto& image : textures_) {
+            if (!image.pixels.empty()) {
+                ++decodedTextures;
+            }
+        }
+
+        std::size_t texturedMeshes = 0;
+
+        for (const auto& mesh : gpuMeshes_) {
+            if (mesh.texture != 0) {
+                ++texturedMeshes;
+            }
+        }
+
+        std::ostringstream report;
+
+        report << "RENDERING"
+               << "\nMODEL TEXTURES"
+               << "\nNames: " << textureNames_.size()
+               << "\nDecoded: " << decodedTextures
+               << "\nUploaded GLES: " << uploadedTextures
+               << "\nMeshes: " << gpuMeshes_.size()
+               << "\nTextured meshes: " << texturedMeshes;
+
+        for (std::size_t i = 0;
+             i < textureNames_.size() && i < 12; ++i) {
+
+            report << "\nT" << i << ": " << textureNames_[i]
+                   << (i < textures_.size() &&
+                       !textures_[i].pixels.empty()
+                           ? " [DECODED]" : " [MISSING]");
+        }
+
+        for (std::size_t i = 0;
+             i < gpuMeshes_.size() && i < 20; ++i) {
+
+            report << "\nM" << i
+                   << " textureIndex=" << gpuMeshes_[i].textureIndex
+                   << (gpuMeshes_[i].texture
+                           ? " [BOUND]" : " [NO TEXTURE]");
+        }
+
+        diagnostics_ = report.str();
+
         __android_log_print(
             ANDROID_LOG_INFO, kTag,
-            "GLES renderer ready: meshes=%zu textures=%zu",
-            gpuMeshes_.size(), uploadedTextures);
+            "%s", diagnostics_.c_str());
 
         graphicsError_ = "OK";
         return true;
@@ -942,6 +1053,7 @@ public:
 
     void resize(int width, int height) noexcept override {
         glViewport(0, 0, width, height);
+
         aspect_ = height > 0
             ? static_cast<float>(width) /
               static_cast<float>(height)
@@ -951,10 +1063,13 @@ public:
     void render(FrameTime time) noexcept override {
         glClearColor(0.035F, 0.045F, 0.065F, 1.0F);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
         if (!program_) return;
 
         const float angle = static_cast<float>(
-            std::fmod(time.elapsedSeconds * 0.35, 6.28318530718));
+            std::fmod(
+                time.elapsedSeconds * 0.35,
+                6.28318530718));
 
         glUseProgram(program_);
         glUniform1f(angleLocation_, angle);
@@ -1005,18 +1120,24 @@ private:
             if (mesh.indexBuffer) {
                 glDeleteBuffers(1, &mesh.indexBuffer);
             }
+
             if (mesh.vertexBuffer) {
                 glDeleteBuffers(1, &mesh.vertexBuffer);
             }
+
             if (mesh.vao) {
                 glDeleteVertexArrays(1, &mesh.vao);
             }
         }
+
         gpuMeshes_.clear();
 
         for (GLuint texture : gpuTextures_) {
-            if (texture) glDeleteTextures(1, &texture);
+            if (texture) {
+                glDeleteTextures(1, &texture);
+            }
         }
+
         gpuTextures_.clear();
 
         if (program_) {
@@ -1035,6 +1156,9 @@ private:
 
     std::vector<CpuMesh> meshes_;
     std::vector<assets::RgbaImage> textures_;
+    std::vector<std::string> textureNames_;
+    std::string diagnostics_;
+
     std::vector<GpuMesh> gpuMeshes_;
     std::vector<GLuint> gpuTextures_;
 
@@ -1043,6 +1167,7 @@ private:
     GLint aspectLocation_ = -1;
     GLint textureLocation_ = -1;
     GLint hasTextureLocation_ = -1;
+
     float aspect_ = 1.0F;
 };
 
@@ -1078,10 +1203,12 @@ std::unique_ptr<Engine> createEngine(
         }
 
         std::vector<CpuMesh> geometry;
+
         if (!prepareGeometry(model, geometry)) {
             __android_log_print(
                 ANDROID_LOG_ERROR, kTag,
                 "Could not prepare model geometry");
+
             return std::make_unique<FallbackEngine>();
         }
 
@@ -1092,12 +1219,14 @@ std::unique_ptr<Engine> createEngine(
 
         return std::make_unique<ModelPreviewEngine>(
             std::move(geometry),
-            std::move(textures));
+            std::move(textures),
+            std::move(model.textures));
 
     } catch (...) {
         __android_log_print(
             ANDROID_LOG_ERROR, kTag,
             "Engine creation failed");
+
         return std::make_unique<FallbackEngine>();
     }
 }
