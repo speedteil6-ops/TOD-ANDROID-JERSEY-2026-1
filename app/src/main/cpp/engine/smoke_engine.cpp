@@ -406,15 +406,94 @@ bool loadModelTextures(
     }
 
     __android_log_print(
-        ANDROID_LOG_INFO,
-        kTag,
+        ANDROID_LOG_INFO, kTag,
         "MODEL TEXTURES: model=%zu matched=%zu decoded=%zu failed=%zu",
-        model.textures.size(),
-        matched,
-        decoded,
-        failed);
+        model.textures.size(), matched, decoded, failed);
 
     return true;
+}
+
+void bindMeshTexturesByAssetReference(
+    assets::ModelResource& model,
+    const std::vector<assets::MainAssetInfo>& descriptors) {
+
+    std::size_t bound = 0;
+    std::size_t ambiguous = 0;
+
+    for (auto& mesh : model.meshes) {
+        mesh.textureIndex = -1;
+
+        if (mesh.textureReferences.size() != 1) {
+            if (mesh.textureReferences.size() > 1) ++ambiguous;
+            continue;
+        }
+
+        const auto& reference = mesh.textureReferences.front();
+
+        if (reference.textureAssetOffset == 0 ||
+            reference.name.empty()) {
+            continue;
+        }
+
+        const assets::MainAssetInfo* matchedAsset = nullptr;
+        bool duplicateOffset = false;
+
+        for (const auto& descriptor : descriptors) {
+            if (descriptor.type != assets::MainAssetType::texture ||
+                descriptor.infoOffset != reference.textureAssetOffset) {
+                continue;
+            }
+
+            if (matchedAsset) {
+                duplicateOffset = true;
+                break;
+            }
+
+            matchedAsset = &descriptor;
+        }
+
+        if (!matchedAsset || duplicateOffset) continue;
+
+        const std::string referenceKey = textureKey(reference.name);
+        const std::string assetKey = textureKey(matchedAsset->name);
+
+        if (referenceKey.empty() || referenceKey != assetKey) continue;
+
+        std::int32_t candidateIndex = -1;
+        bool duplicateName = false;
+
+        for (std::size_t i = 0; i < model.textures.size(); ++i) {
+            if (textureKey(model.textures[i]) != referenceKey) continue;
+
+            if (candidateIndex >= 0) {
+                duplicateName = true;
+                break;
+            }
+
+            candidateIndex = static_cast<std::int32_t>(i);
+        }
+
+        if (candidateIndex < 0 || duplicateName) continue;
+
+        bool selectorsValid = true;
+
+        for (const auto selector : mesh.textureSetIndices) {
+            if (selector != 0) {
+                selectorsValid = false;
+                break;
+            }
+        }
+
+        if (!selectorsValid) continue;
+
+        mesh.textureIndex = candidateIndex;
+        ++bound;
+    }
+
+    __android_log_print(
+        ANDROID_LOG_INFO, kTag,
+        "MESH MATERIALS: bound=%zu total=%zu multi-reference=%zu",
+        bound, model.meshes.size(), ambiguous);
 }
 
 bool loadFirstModel(
@@ -480,11 +559,12 @@ bool loadFirstModel(
                 loadModelTextures(
                     *main.value, *descriptors, candidate, textures);
 
+                bindMeshTexturesByAssetReference(candidate, *descriptors);
+
                 output = std::move(candidate);
 
                 __android_log_print(
-                    ANDROID_LOG_INFO,
-                    kTag,
+                    ANDROID_LOG_INFO, kTag,
                     "Loaded model %s: pivots=%zu meshes=%zu textures=%zu",
                     output.name.c_str(),
                     output.pivots.size(),
