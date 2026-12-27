@@ -50,7 +50,7 @@ float dot(Vec3 a, Vec3 b) noexcept {
 
 Vec3 cross(Vec3 a, Vec3 b) noexcept {
     return {
-        a.y * b.z - a.z * b.y,
+        a.y * b.z - a.z * b.x,
         a.z * b.x - a.x * b.z,
         a.x * b.y - a.y * b.x
     };
@@ -421,8 +421,7 @@ void bindMeshTexturesByAssetReference(
     std::size_t ambiguous = 0;
 
     for (auto& mesh : model.meshes) {
-        mesh.textureIndex = -1;
-
+        // Preserve the fallback texture index assigned by ModelReader.
         if (mesh.textureReferences.size() != 1) {
             if (mesh.textureReferences.size() > 1) ++ambiguous;
             continue;
