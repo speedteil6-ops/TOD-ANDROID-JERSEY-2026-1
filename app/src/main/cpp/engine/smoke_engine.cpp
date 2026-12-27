@@ -456,8 +456,8 @@ GLenum primitiveToGl(
     return GL_TRIANGLES;
 }
 
-constexpr char kVertexShader[] = R"(
-#version 300 es
+// ВАЖНО: #version находится на первой строке шейдера.
+constexpr char kVertexShader[] = R"(#version 300 es
 precision highp float;
 
 layout(location = 0) in vec3 aPosition;
@@ -517,8 +517,8 @@ void main() {
 }
 )";
 
-constexpr char kFragmentShader[] = R"(
-#version 300 es
+// ВАЖНО: #version находится на первой строке шейдера.
+constexpr char kFragmentShader[] = R"(#version 300 es
 precision mediump float;
 
 in vec3 vNormal;
@@ -567,12 +567,11 @@ GLuint compileShader(
     if (status == GL_TRUE) return shader;
 
     char log[1024]{};
-    GLsizei logLength = 0;
 
     glGetShaderInfoLog(
         shader,
-        static_cast<GLsizei>(sizeof(log)),
-        &logLength,
+        sizeof(log),
+        nullptr,
         log);
 
     const char* shaderName =
