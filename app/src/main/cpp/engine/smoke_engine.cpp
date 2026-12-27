@@ -1,4 +1,3 @@
-```cpp
 #include "engine/engine.hpp"
 #include "assets/model_reader.hpp"
 #include "assets/texture_asset_decoder.hpp"
@@ -51,7 +50,7 @@ float dot(Vec3 a, Vec3 b) noexcept {
 
 Vec3 cross(Vec3 a, Vec3 b) noexcept {
     return {
-        a.y * b.z - a.z * b.y,
+        a.y * b.z - a.z * b.x,
         a.z * b.x - a.x * b.z,
         a.x * b.y - a.y * b.x
     };
@@ -268,7 +267,9 @@ bool prepareGeometry(
                 vertex.normal[0],
                 vertex.normal[1],
                 vertex.normal[2]
-            };            const Vec3 position =
+            };
+
+            const Vec3 position =
                 transformPoint(transform, localPosition);
 
             const Vec3 normal =
@@ -492,7 +493,9 @@ void bindMeshTexturesByAssetReference(
         ANDROID_LOG_INFO, kTag,
         "MESH MATERIALS: bound=%zu total=%zu multi-reference=%zu",
         bound, model.meshes.size(), ambiguous);
-}bool loadFirstModel(
+}
+
+bool loadFirstModel(
     const assets::GameData& data,
     assets::ModelResource& output,
     std::vector<assets::RgbaImage>& textures) noexcept {
@@ -508,108 +511,71 @@ void bindMeshTexturesByAssetReference(
 
         assets::ModelReader reader;
 
-        const std::vector<std::string> preferredModels{
-            "/data/characters/ram/ram.model",
-            "/data/animals/chicken/chicken.model"
-        };
-
-        auto normalizePath = [](std::string value) {
-            std::replace(value.begin(), value.end(), '\\', '/');
+        for (const auto& entry : archive.value->entries()) {
+            std::string path = entry.path;
 
             std::transform(
-                value.begin(), value.end(), value.begin(),
+                path.begin(), path.end(), path.begin(),
                 [](unsigned char c) {
                     return static_cast<char>(std::tolower(c));
                 });
 
-            return value;
-        };
+            if (path.size() < 5 ||
+                path.compare(path.size() - 5, 5, ".main") != 0) {
+                continue;
+            }
 
-        for (const auto& preferredPath : preferredModels) {
-            const std::string wanted = normalizePath(preferredPath);
+            auto main = data.loadMain(*archive.value, entry.path);
+            if (!main.value) continue;
 
-            for (const auto& entry : archive.value->entries()) {
-                std::string mainPath = normalizePath(entry.path);
+            assets::ArchiveIssue issue;
+            auto descriptors = main.value->indexPcDescriptors(issue);
+            if (!descriptors) continue;
 
-                if (mainPath.size() < 5 ||
-                    mainPath.compare(mainPath.size() - 5, 5, ".main") != 0) {
+            for (const auto& asset : *descriptors) {
+                if (asset.type != assets::MainAssetType::model) {
                     continue;
                 }
 
-                auto main = data.loadMain(*archive.value, entry.path);
-                if (!main.value) continue;
+                assets::ModelResource candidate;
 
-                assets::ArchiveIssue issue;
-                auto descriptors = main.value->indexPcDescriptors(issue);
-                if (!descriptors) continue;
-
-                for (const auto& asset : *descriptors) {
-                    if (asset.type != assets::MainAssetType::model) {
-                        continue;
-                    }
-
-                    if (normalizePath(asset.name) != wanted) {
-                        continue;
-                    }
-
-                    assets::ModelResource candidate;
-
-                    if (!reader.read(
-                            *main.value, asset, candidate, issue)) {
-                        __android_log_print(
-                            ANDROID_LOG_WARN, kTag,
-                            "Preferred model could not be read: %s (%s)",
-                            preferredPath.c_str(),
-                            issue.message ? issue.message : "unknown");
-                        continue;
-                    }
-
-                    bool hasVertices = false;
-
-                    for (const auto& mesh : candidate.meshes) {
-                        if (!mesh.vertices.empty()) {
-                            hasVertices = true;
-                            break;
-                        }
-                    }
-
-                    if (!hasVertices) {
-                        __android_log_print(
-                            ANDROID_LOG_WARN, kTag,
-                            "Preferred model has no vertices: %s",
-                            preferredPath.c_str());
-                        continue;
-                    }
-
-                    loadModelTextures(
-                        *main.value, *descriptors, candidate, textures);
-
-                    bindMeshTexturesByAssetReference(
-                        candidate, *descriptors);
-
-                    output = std::move(candidate);
-
-                    __android_log_print(
-                        ANDROID_LOG_INFO, kTag,
-                        "Loaded preferred model %s: pivots=%zu meshes=%zu textures=%zu",
-                        output.name.c_str(),
-                        output.pivots.size(),
-                        output.meshes.size(),
-                        output.textures.size());
-
-                    return true;
+                if (!reader.read(
+                        *main.value, asset, candidate, issue)) {
+                    continue;
                 }
-            }
 
-            __android_log_print(
-                ANDROID_LOG_WARN, kTag,
-                "Preferred model not found in MAIN descriptors: %s",
-                preferredPath.c_str());
+                bool hasVertices = false;
+
+                for (const auto& mesh : candidate.meshes) {
+                    if (!mesh.vertices.empty()) {
+                        hasVertices = true;
+                        break;
+                    }
+                }
+
+                if (!hasVertices) continue;
+
+                loadModelTextures(
+                    *main.value, *descriptors, candidate, textures);
+
+                bindMeshTexturesByAssetReference(candidate, *descriptors);
+
+                output = std::move(candidate);
+
+                __android_log_print(
+                    ANDROID_LOG_INFO, kTag,
+                    "Loaded model %s: pivots=%zu meshes=%zu textures=%zu",
+                    output.name.c_str(),
+                    output.pivots.size(),
+                    output.meshes.size(),
+                    output.textures.size());
+
+                return true;
+            }
         }
 
         __android_log_print(
-            ANDROID_LOG_ERROR, kTag,
-            "No preferred readable model found");
+            ANDROID_LOG_ERROR, kTag, "No readable model found");
 
     } catch (...) {
         __android_log_print(
@@ -734,7 +700,9 @@ void main() {
 
     outColor = vec4(baseColor.rgb * brightness, baseColor.a);
 }
-)";GLuint compileShader(
+)";
+
+GLuint compileShader(
     GLenum type,
     const char* source,
     char* errorOutput,
@@ -1096,7 +1064,7 @@ public:
             }
 
             gpuMeshes_.push_back(gpu);
-        }        }
+        }
 
         glBindVertexArray(0);
         glBindBuffer(GL_ARRAY_BUFFER, 0);
