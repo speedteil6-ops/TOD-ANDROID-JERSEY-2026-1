@@ -17,8 +17,13 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -26,11 +31,13 @@ public final class MainActivity extends Activity
         implements SurfaceHolder.Callback {
 
     private static final int PICK_NAZ = 4102;
+    private static final int SAVE_DIAGNOSTICS = 4103;
 
     private SurfaceView surfaceView;
     private TextView status;
     private TextView rendererStatus;
     private Button importButton;
+    private Button exportButton;
 
     private long nativeHandle = 0;
     private boolean surfaceAvailable = false;
@@ -39,6 +46,8 @@ public final class MainActivity extends Activity
 
     private int surfaceWidth = 0;
     private int surfaceHeight = 0;
+
+    private String pendingReport = "";
 
     private final ExecutorService ioExecutor =
             Executors.newSingleThreadExecutor();
@@ -56,7 +65,8 @@ public final class MainActivity extends Activity
                     rendererStatus.setText("Renderer: " + current);
                 } catch (Exception error) {
                     rendererStatus.setText(
-                            "Renderer status error: " + error.getMessage());
+                            "Renderer status error: "
+                                    + error.getMessage());
                 }
 
                 mainHandler.postDelayed(this, 500);
@@ -70,7 +80,8 @@ public final class MainActivity extends Activity
     private static native String nativeGetRendererStatus(long handle);
 
     private static native long nativeCreate(String directory);
-    private static native void nativeSetSurface(long handle, Surface surface);
+    private static native void nativeSetSurface(
+            long handle, Surface surface);
     private static native void nativeResize(
             long handle, int width, int height);
     private static native void nativeSetResumed(
@@ -107,6 +118,10 @@ public final class MainActivity extends Activity
         importButton.setText("Import blocks.naz");
         panel.addView(importButton);
 
+        exportButton = new Button(this);
+        exportButton.setText("Export diagnostics");
+        panel.addView(exportButton);
+
         rendererStatus = new TextView(this);
         rendererStatus.setTextColor(0xff00ff88);
         rendererStatus.setTextSize(14);
@@ -136,6 +151,7 @@ public final class MainActivity extends Activity
 
         importButton.setEnabled(nativeLoaded);
         importButton.setOnClickListener(v -> chooseNaz());
+        exportButton.setOnClickListener(v -> exportDiagnostics());
     }
 
     private void chooseNaz() {
@@ -145,6 +161,29 @@ public final class MainActivity extends Activity
         startActivityForResult(intent, PICK_NAZ);
     }
 
+    private void exportDiagnostics() {
+        String date = new SimpleDateFormat(
+                "yyyy-MM-dd HH:mm:ss", Locale.US)
+                .format(new Date());
+
+        pendingReport =
+                "TOD ANDROID JERSEY DIAGNOSTICS\n"
+                + "Date: " + date + "\n"
+                + "Native library loaded: " + nativeLoaded + "\n"
+                + "Renderer status: " + rendererStatus.getText()
+                + "\n\nAPPLICATION STATUS:\n"
+                + status.getText()
+                + "\n\n";
+
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("text/plain");
+        intent.putExtra(
+                Intent.EXTRA_TITLE, "tod-diagnostics.txt");
+
+        startActivityForResult(intent, SAVE_DIAGNOSTICS);
+    }
+
     @Override
     protected void onActivityResult(
             int requestCode,
@@ -152,6 +191,73 @@ public final class MainActivity extends Activity
             Intent data) {
 
         super.onActivityResult(requestCode, resultCode, data);
+
+        if (requestCode == SAVE_DIAGNOSTICS) {
+            if (resultCode == RESULT_OK
+                    && data != null
+                    && data.getData() != null) {
+
+                Uri uri = data.getData();
+                String report = pendingReport;
+
+                ioExecutor.execute(() -> {
+                    File logFile = new File(
+                            new File(getFilesDir(), "game-data"),
+                            "tod-diagnostics.log");
+
+                    try (OutputStream output =
+                                 getContentResolver()
+                                         .openOutputStream(uri)) {
+
+                        if (output == null) {
+                            throw new Exception(
+                                    "Cannot open output file");
+                        }
+
+                        output.write(
+                                report.getBytes("UTF-8"));
+
+                        if (logFile.isFile()) {
+                            output.write(
+                                    "\nNATIVE DIAGNOSTICS LOG:\n"
+                                            .getBytes("UTF-8"));
+
+                            try (InputStream input =
+                                         new FileInputStream(logFile)) {
+
+                                byte[] buffer = new byte[8192];
+                                int count;
+
+                                while ((count = input.read(buffer)) != -1) {
+                                    output.write(buffer, 0, count);
+                                }
+                            }
+                        } else {
+                            output.write(
+                                    "\nNative log file not found at:\n"
+                                            .getBytes("UTF-8"));
+                            output.write(
+                                    logFile.getAbsolutePath()
+                                            .getBytes("UTF-8"));
+                        }
+
+                        output.flush();
+
+                        runOnUiThread(() ->
+                                status.append(
+                                        "\nDiagnostics exported successfully."));
+
+                    } catch (Exception error) {
+                        runOnUiThread(() ->
+                                status.append(
+                                        "\nExport failed: "
+                                                + error.getMessage()));
+                    }
+                });
+            }
+
+            return;
+        }
 
         if (requestCode != PICK_NAZ
                 || resultCode != RESULT_OK
@@ -168,12 +274,16 @@ public final class MainActivity extends Activity
             String result;
             boolean imported = false;
 
-            File directory = new File(getFilesDir(), "game-data");
-            File temporary = new File(directory, "blocks.naz.part");
-            File destination = new File(directory, "blocks.naz");
+            File directory = new File(
+                    getFilesDir(), "game-data");
+            File temporary = new File(
+                    directory, "blocks.naz.part");
+            File destination = new File(
+                    directory, "blocks.naz");
 
             try {
-                if (!directory.isDirectory() && !directory.mkdirs()) {
+                if (!directory.isDirectory()
+                        && !directory.mkdirs()) {
                     throw new Exception(
                             "Cannot create game-data directory");
                 }
@@ -202,10 +312,12 @@ public final class MainActivity extends Activity
                 }
 
                 if (copied == 0) {
-                    throw new Exception("Selected file is empty");
+                    throw new Exception(
+                            "Selected file is empty");
                 }
 
-                if (destination.exists() && !destination.delete()) {
+                if (destination.exists()
+                        && !destination.delete()) {
                     throw new Exception(
                             "Cannot replace old blocks.naz");
                 }
@@ -215,20 +327,22 @@ public final class MainActivity extends Activity
                             "Cannot finalize blocks.naz");
                 }
 
-                result = nativeValidateNaz(
-                        directory.getAbsolutePath())
+                result =
+                        nativeValidateNaz(
+                                directory.getAbsolutePath())
                         + "\n\n"
                         + nativeValidateTextures(
-                        directory.getAbsolutePath())
+                                directory.getAbsolutePath())
                         + "\n\n"
                         + nativeValidateModels(
-                        directory.getAbsolutePath())
+                                directory.getAbsolutePath())
                         + "\nFile size: " + copied + " bytes";
 
                 imported = true;
 
             } catch (Exception error) {
-                result = "Import failed:\n" + error.getMessage();
+                result = "Import failed:\n"
+                        + error.getMessage();
             } finally {
                 temporary.delete();
             }
@@ -249,7 +363,8 @@ public final class MainActivity extends Activity
 
     private void startRenderer(File directory) {
         if (!nativeLoaded) {
-            status.setText("Native library is not loaded.");
+            status.setText(
+                    "Native library is not loaded.");
             return;
         }
 
@@ -263,11 +378,14 @@ public final class MainActivity extends Activity
         rendererStatus.setText("Renderer: STARTING");
         status.append("\n\nStarting 3D renderer...");
 
-        nativeHandle = nativeCreate(directory.getAbsolutePath());
+        nativeHandle = nativeCreate(
+                directory.getAbsolutePath());
 
         if (nativeHandle == 0) {
-            rendererStatus.setText("Renderer: CREATION_FAILED");
-            status.append("\nRenderer creation failed.");
+            rendererStatus.setText(
+                    "Renderer: CREATION_FAILED");
+            status.append(
+                    "\nRenderer creation failed.");
             return;
         }
 
@@ -286,14 +404,17 @@ public final class MainActivity extends Activity
             return;
         }
 
-        Surface surface = surfaceView.getHolder().getSurface();
+        Surface surface =
+                surfaceView.getHolder().getSurface();
 
         if (surface != null && surface.isValid()) {
             nativeSetSurface(nativeHandle, surface);
 
             if (surfaceWidth > 0 && surfaceHeight > 0) {
                 nativeResize(
-                        nativeHandle, surfaceWidth, surfaceHeight);
+                        nativeHandle,
+                        surfaceWidth,
+                        surfaceHeight);
             }
         }
     }
@@ -315,7 +436,8 @@ public final class MainActivity extends Activity
         surfaceHeight = height;
 
         if (nativeHandle != 0) {
-            nativeResize(nativeHandle, width, height);
+            nativeResize(
+                    nativeHandle, width, height);
         }
     }
 
