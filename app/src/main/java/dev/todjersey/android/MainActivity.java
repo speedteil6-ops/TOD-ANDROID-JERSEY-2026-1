@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.Surface;
 import android.view.SurfaceHolder;
@@ -27,6 +29,7 @@ public final class MainActivity extends Activity
 
     private SurfaceView surfaceView;
     private TextView status;
+    private TextView rendererStatus;
     private Button importButton;
 
     private long nativeHandle = 0;
@@ -40,9 +43,31 @@ public final class MainActivity extends Activity
     private final ExecutorService ioExecutor =
             Executors.newSingleThreadExecutor();
 
+    private final Handler mainHandler =
+            new Handler(Looper.getMainLooper());
+
+    private final Runnable rendererStatusPoll = new Runnable() {
+        @Override
+        public void run() {
+            if (nativeHandle != 0 && nativeLoaded) {
+                try {
+                    String current =
+                            nativeGetRendererStatus(nativeHandle);
+                    rendererStatus.setText("Renderer: " + current);
+                } catch (Exception error) {
+                    rendererStatus.setText(
+                            "Renderer status error: " + error.getMessage());
+                }
+
+                mainHandler.postDelayed(this, 500);
+            }
+        }
+    };
+
     private static native String nativeValidateNaz(String directory);
     private static native String nativeValidateTextures(String directory);
     private static native String nativeValidateModels(String directory);
+    private static native String nativeGetRendererStatus(long handle);
 
     private static native long nativeCreate(String directory);
     private static native void nativeSetSurface(long handle, Surface surface);
@@ -81,6 +106,12 @@ public final class MainActivity extends Activity
         importButton = new Button(this);
         importButton.setText("Import blocks.naz");
         panel.addView(importButton);
+
+        rendererStatus = new TextView(this);
+        rendererStatus.setTextColor(0xff00ff88);
+        rendererStatus.setTextSize(14);
+        rendererStatus.setText("Renderer: NOT_STARTED");
+        panel.addView(rendererStatus);
 
         ScrollView scroll = new ScrollView(this);
 
@@ -209,9 +240,9 @@ public final class MainActivity extends Activity
                 status.setText(message);
                 importButton.setEnabled(true);
 
-                    if (success) {
-    startRenderer(directory);
-                    }
+                if (success) {
+                    startRenderer(directory);
+                }
             });
         });
     }
@@ -222,16 +253,20 @@ public final class MainActivity extends Activity
             return;
         }
 
+        mainHandler.removeCallbacks(rendererStatusPoll);
+
         if (nativeHandle != 0) {
             nativeDestroy(nativeHandle);
             nativeHandle = 0;
         }
 
+        rendererStatus.setText("Renderer: STARTING");
         status.append("\n\nStarting 3D renderer...");
 
         nativeHandle = nativeCreate(directory.getAbsolutePath());
 
         if (nativeHandle == 0) {
+            rendererStatus.setText("Renderer: CREATION_FAILED");
             status.append("\nRenderer creation failed.");
             return;
         }
@@ -243,6 +278,7 @@ public final class MainActivity extends Activity
         }
 
         nativeSetResumed(nativeHandle, resumed);
+        mainHandler.post(rendererStatusPoll);
     }
 
     private void attachSurface() {
@@ -315,6 +351,8 @@ public final class MainActivity extends Activity
 
     @Override
     protected void onDestroy() {
+        mainHandler.removeCallbacks(rendererStatusPoll);
+
         if (nativeHandle != 0) {
             nativeDestroy(nativeHandle);
             nativeHandle = 0;
