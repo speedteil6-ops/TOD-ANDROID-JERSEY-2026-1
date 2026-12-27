@@ -209,9 +209,9 @@ public final class MainActivity extends Activity
                 status.setText(message);
                 importButton.setEnabled(true);
 
-                if (success) {
-                    startRenderer(directory);
-                }
+                    if (success) {
+    status.append("\n\nRenderer temporarily disabled for test.");
+                    }
             });
         });
     }
