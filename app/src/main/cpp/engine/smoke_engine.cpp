@@ -18,7 +18,8 @@
 #include <utility>
 #include <vector>
 
-namespace tod {#define graphicsError_ graphicsStatus_
+ namespace tod {
+#define graphicsError_ graphicsStatus_
 namespace {
 
 constexpr char kTag[] = "TodModelPreview";
