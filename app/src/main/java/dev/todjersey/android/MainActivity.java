@@ -10,6 +10,7 @@ import android.view.Gravity;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
+import android.view.View;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -62,8 +63,7 @@ public final class MainActivity extends Activity
         public void run() {
             if (nativeHandle != 0 && nativeLoaded) {
                 try {
-                    String current =
-                            nativeGetRendererStatus(nativeHandle);
+                    String current = nativeGetRendererStatus(nativeHandle);
                     rendererStatus.setText("Renderer: " + current);
                 } catch (Exception error) {
                     rendererStatus.setText(
@@ -104,7 +104,6 @@ public final class MainActivity extends Activity
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
 
-        // Compact overlay: the 3D model remains visible.
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
@@ -130,37 +129,59 @@ public final class MainActivity extends Activity
         diagnosticsPanel = new LinearLayout(this);
         diagnosticsPanel.setOrientation(LinearLayout.VERTICAL);
         diagnosticsPanel.setPadding(12, 8, 12, 8);
-        diagnosticsPanel.setBackgroundColor(0xee101820);
-        diagnosticsPanel.setVisibility(android.view.View.GONE);
+        diagnosticsPanel.setBackgroundColor(0xf2101820);
+        diagnosticsPanel.setVisibility(View.GONE);
+        diagnosticsPanel.setClickable(true);
+        diagnosticsPanel.setFocusable(true);
 
         rendererStatus = new TextView(this);
         rendererStatus.setTextColor(0xff00ff88);
         rendererStatus.setTextSize(13);
         rendererStatus.setText("Renderer: NOT_STARTED");
-        diagnosticsPanel.addView(rendererStatus);
+        diagnosticsPanel.addView(rendererStatus,
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT));
 
         exportButton = new Button(this);
         exportButton.setText("Export diagnostics");
-        diagnosticsPanel.addView(exportButton);
+        diagnosticsPanel.addView(exportButton,
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT));
 
         ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setSmoothScrollingEnabled(true);
+        scroll.setVerticalScrollBarEnabled(true);
+        scroll.setNestedScrollingEnabled(false);
+        scroll.setFocusable(true);
+        scroll.setDescendantFocusability(
+                android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS);
+
         status = new TextView(this);
         status.setTextColor(0xffffffff);
         status.setTextSize(12);
+        status.setTextIsSelectable(true);
         status.setText(nativeLoaded
                 ? "Native library loaded. Import blocks.naz."
                 : "Native library loading failed.");
-        scroll.addView(status);
+        status.setPadding(4, 8, 4, 24);
+        status.setFocusable(true);
+        scroll.addView(status, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT,
+                ScrollView.LayoutParams.WRAP_CONTENT));
+
         diagnosticsPanel.addView(scroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
 
         FrameLayout.LayoutParams diagnosticsParams =
                 new FrameLayout.LayoutParams(
                         FrameLayout.LayoutParams.MATCH_PARENT,
-                        0,
+                        FrameLayout.LayoutParams.MATCH_PARENT,
                         Gravity.TOP);
         diagnosticsParams.topMargin = dp(58);
-        diagnosticsParams.height = dp(300);
+        diagnosticsParams.bottomMargin = dp(8);
         root.addView(diagnosticsPanel, diagnosticsParams);
 
         setContentView(root);
@@ -178,17 +199,20 @@ public final class MainActivity extends Activity
     private void toggleDiagnostics() {
         diagnosticsVisible = !diagnosticsVisible;
         diagnosticsPanel.setVisibility(
-                diagnosticsVisible ? android.view.View.VISIBLE
-                        : android.view.View.GONE);
+                diagnosticsVisible ? View.VISIBLE : View.GONE);
         diagnosticsButton.setText(
                 diagnosticsVisible ? "Скрыть" : "Диагностика");
+        if (diagnosticsVisible) {
+            diagnosticsPanel.bringToFront();
+        }
     }
 
     private void showDiagnosticsOnError() {
         if (!diagnosticsVisible) {
             diagnosticsVisible = true;
-            diagnosticsPanel.setVisibility(android.view.View.VISIBLE);
+            diagnosticsPanel.setVisibility(View.VISIBLE);
             diagnosticsButton.setText("Скрыть");
+            diagnosticsPanel.bringToFront();
         }
     }
 
@@ -339,7 +363,7 @@ public final class MainActivity extends Activity
                 importButton.setEnabled(true);
                 if (success) {
                     diagnosticsVisible = false;
-                    diagnosticsPanel.setVisibility(android.view.View.GONE);
+                    diagnosticsPanel.setVisibility(View.GONE);
                     diagnosticsButton.setText("Диагностика");
                     startRenderer(directory);
                 } else {
