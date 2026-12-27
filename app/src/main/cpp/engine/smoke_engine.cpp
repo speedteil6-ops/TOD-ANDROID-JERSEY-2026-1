@@ -50,7 +50,7 @@ float dot(Vec3 a, Vec3 b) noexcept {
 
 Vec3 cross(Vec3 a, Vec3 b) noexcept {
     return {
-        a.y * b.z - a.z * b.x,
+        a.y * b.z - a.z * b.y,
         a.z * b.x - a.x * b.z,
         a.x * b.y - a.y * b.x
     };
@@ -90,7 +90,7 @@ Quat multiply(Quat a, Quat b) noexcept {
     return normalize({
         a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
         a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
-        a.w * b.z + a.x * b.w + a.y * b.x - a.x * b.y,
+        a.w * b.z + a.x * b.w + a.y * b.x - a.z * b.y,
         a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z
     });
 }
@@ -362,13 +362,11 @@ bool loadModelTextures(
                 textureInfo,
                 issue)) {
             ++failed;
-
             __android_log_print(
                 ANDROID_LOG_WARN,
                 kTag,
                 "Texture payload resolve failed: %s",
                 issue.message ? issue.message : "unknown");
-
             continue;
         }
 
@@ -389,14 +387,12 @@ bool loadModelTextures(
                     output[i],
                     issue)) {
                 ++failed;
-
                 __android_log_print(
                     ANDROID_LOG_WARN,
                     kTag,
                     "Texture decode failed for %s: %s",
                     asset.name.c_str(),
                     issue.message ? issue.message : "unknown");
-
                 break;
             }
 
@@ -421,7 +417,6 @@ void bindMeshTexturesByAssetReference(
     std::size_t ambiguous = 0;
 
     for (auto& mesh : model.meshes) {
-        // Preserve the fallback texture index assigned by ModelReader.
         if (mesh.textureReferences.size() != 1) {
             if (mesh.textureReferences.size() > 1) ++ambiguous;
             continue;
@@ -537,6 +532,22 @@ bool loadFirstModel(
                     continue;
                 }
 
+                // Ищем именно модель Рама.
+                std::string assetName = asset.name;
+                std::replace(
+                    assetName.begin(), assetName.end(), '\\', '/');
+
+                std::transform(
+                    assetName.begin(), assetName.end(), assetName.begin(),
+                    [](unsigned char c) {
+                        return static_cast<char>(std::tolower(c));
+                    });
+
+                if (assetName.find("characters/ram/ram.model") ==
+                    std::string::npos) {
+                    continue;
+                }
+
                 assets::ModelResource candidate;
 
                 if (!reader.read(
@@ -575,7 +586,7 @@ bool loadFirstModel(
         }
 
         __android_log_print(
-            ANDROID_LOG_ERROR, kTag, "No readable model found");
+            ANDROID_LOG_ERROR, kTag, "Ram model not found");
 
     } catch (...) {
         __android_log_print(
@@ -591,19 +602,14 @@ GLenum primitiveToGl(
     switch (primitive) {
         case assets::ModelPrimitive::triangleStrip:
             return GL_TRIANGLE_STRIP;
-
         case assets::ModelPrimitive::triangleList:
             return GL_TRIANGLES;
-
         case assets::ModelPrimitive::triangleFan:
             return GL_TRIANGLE_FAN;
-
         case assets::ModelPrimitive::pointList:
             return GL_POINTS;
-
         case assets::ModelPrimitive::lineList:
             return GL_LINES;
-
         case assets::ModelPrimitive::lineStrip:
             return GL_LINE_STRIP;
     }
@@ -811,7 +817,6 @@ public:
 
         if (linked != GL_TRUE) {
             char log[1024]{};
-
             glGetProgramInfoLog(
                 program_, sizeof(log), nullptr, log);
 
@@ -997,7 +1002,6 @@ public:
                 GL_STATIC_DRAW);
 
             glEnableVertexAttribArray(0);
-
             glVertexAttribPointer(
                 0, 3, GL_FLOAT, GL_FALSE,
                 sizeof(GpuVertex),
@@ -1005,7 +1009,6 @@ public:
                     offsetof(GpuVertex, position)));
 
             glEnableVertexAttribArray(1);
-
             glVertexAttribPointer(
                 1, 3, GL_FLOAT, GL_FALSE,
                 sizeof(GpuVertex),
@@ -1013,7 +1016,6 @@ public:
                     offsetof(GpuVertex, normal)));
 
             glEnableVertexAttribArray(2);
-
             glVertexAttribPointer(
                 2, 2, GL_FLOAT, GL_FALSE,
                 sizeof(GpuVertex),
@@ -1104,7 +1106,6 @@ public:
 
         for (std::size_t i = 0;
              i < textureNames_.size() && i < 12; ++i) {
-
             report << "\nT" << i << ": " << textureNames_[i]
                    << (i < textures_.size() &&
                        !textures_[i].pixels.empty()
@@ -1113,7 +1114,6 @@ public:
 
         for (std::size_t i = 0;
              i < gpuMeshes_.size() && i < 20; ++i) {
-
             report << "\nM" << i
                    << " textureIndex=" << gpuMeshes_[i].textureIndex
                    << (gpuMeshes_[i].texture
@@ -1132,7 +1132,6 @@ public:
 
     void resize(int width, int height) noexcept override {
         glViewport(0, 0, width, height);
-
         aspect_ = height > 0
             ? static_cast<float>(width) /
               static_cast<float>(height)
@@ -1199,11 +1198,9 @@ private:
             if (mesh.indexBuffer) {
                 glDeleteBuffers(1, &mesh.indexBuffer);
             }
-
             if (mesh.vertexBuffer) {
                 glDeleteBuffers(1, &mesh.vertexBuffer);
             }
-
             if (mesh.vao) {
                 glDeleteVertexArrays(1, &mesh.vao);
             }
@@ -1287,7 +1284,6 @@ std::unique_ptr<Engine> createEngine(
             __android_log_print(
                 ANDROID_LOG_ERROR, kTag,
                 "Could not prepare model geometry");
-
             return std::make_unique<FallbackEngine>();
         }
 
@@ -1305,7 +1301,6 @@ std::unique_ptr<Engine> createEngine(
         __android_log_print(
             ANDROID_LOG_ERROR, kTag,
             "Engine creation failed");
-
         return std::make_unique<FallbackEngine>();
     }
 }
