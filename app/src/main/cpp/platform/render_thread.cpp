@@ -317,7 +317,10 @@ void RenderThread::run() noexcept {
             setStatus("GRAPHICS_INITIALIZING");
 
             if (!engine_->createGraphics()) {
-                setStatus("GRAPHICS_CREATE_FAILED");
+                const char* reason = engine_->graphicsError();
+
+                setStatus(
+                    reason ? reason : "GRAPHICS_CREATE_FAILED");
 
                 releaseGraphics();
                 wake = Clock::now() + kRetryDelay;
