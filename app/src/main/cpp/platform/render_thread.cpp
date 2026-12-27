@@ -1,5 +1,4 @@
 #include "platform/render_thread.hpp"
-
 #include "platform/egl_session.hpp"
 
 #include <android/log.h>
@@ -34,18 +33,32 @@ std::string RenderThread::status() const {
 }
 
 void RenderThread::setStatus(const char* value) {
+    bool changed = false;
+
     {
         std::lock_guard lock(mutex_);
-        status_ = value;
+
+        if (status_ != value) {
+            status_ = value;
+            changed = true;
+        }
     }
-    __android_log_print(ANDROID_LOG_INFO, kTag, "Renderer status: %s", value);
+
+    if (changed) {
+        __android_log_print(
+            ANDROID_LOG_INFO, kTag,
+            "Renderer status: %s", value);
+    }
 }
 
 void RenderThread::setWindow(WindowRef window) noexcept {
     std::unique_lock lock(mutex_);
+
     if (desired_.stopping) {
         if (!window) {
-            changed_.wait(lock, [this] { return appliedRevision_ >= desired_.revision; });
+            changed_.wait(lock, [this] {
+                return appliedRevision_ >= desired_.revision;
+            });
         }
         return;
     }
@@ -53,52 +66,71 @@ void RenderThread::setWindow(WindowRef window) noexcept {
     desired_.window = std::move(window);
     desired_.width = 0;
     desired_.height = 0;
+
     ++desired_.graphicsGeneration;
+
     const auto revision = ++desired_.revision;
     changed_.notify_all();
 
     if (!desired_.window) {
-        changed_.wait(lock, [this, revision] { return appliedRevision_ >= revision; });
+        changed_.wait(lock, [this, revision] {
+            return appliedRevision_ >= revision;
+        });
     }
 }
 
 void RenderThread::resize(int width, int height) noexcept {
     std::lock_guard lock(mutex_);
+
     if (desired_.stopping || !desired_.window) {
         return;
     }
+
     desired_.width = width;
     desired_.height = height;
+
     ++desired_.revision;
     changed_.notify_all();
 }
 
 void RenderThread::setResumed(bool resumed) noexcept {
     std::unique_lock lock(mutex_);
+
     if (desired_.stopping) {
         if (!resumed) {
-            changed_.wait(lock, [this] { return appliedRevision_ >= desired_.revision; });
+            changed_.wait(lock, [this] {
+                return appliedRevision_ >= desired_.revision;
+            });
         }
         return;
     }
 
     desired_.resumed = resumed;
+
     if (!resumed) {
         ++desired_.graphicsGeneration;
     }
+
     const auto revision = ++desired_.revision;
     changed_.notify_all();
 
     if (!resumed) {
-        changed_.wait(lock, [this, revision] { return appliedRevision_ >= revision; });
+        changed_.wait(lock, [this, revision] {
+            return appliedRevision_ >= revision;
+        });
     }
 }
 
 void RenderThread::reloadResources() noexcept {
     std::lock_guard lock(mutex_);
-    if (desired_.stopping) return;
+
+    if (desired_.stopping) {
+        return;
+    }
+
     ++desired_.engineGeneration;
     ++desired_.revision;
+
     changed_.notify_all();
 }
 
@@ -106,10 +138,13 @@ void RenderThread::shutdown() noexcept {
     std::call_once(shutdownOnce_, [this] {
         {
             std::lock_guard lock(mutex_);
+
             desired_.stopping = true;
             desired_.window.reset();
+
             ++desired_.revision;
         }
+
         changed_.notify_all();
         worker_.join();
     });
@@ -121,22 +156,30 @@ void RenderThread::run() noexcept {
     try {
         engine_ = createEngine(data_);
     } catch (const std::exception& error) {
-        __android_log_print(ANDROID_LOG_ERROR, kTag,
-                            "Could not initialize engine: %s", error.what());
+        __android_log_print(
+            ANDROID_LOG_ERROR, kTag,
+            "Could not initialize engine: %s",
+            error.what());
     } catch (...) {
-        __android_log_print(ANDROID_LOG_ERROR, kTag,
-                            "Could not initialize engine");
+        __android_log_print(
+            ANDROID_LOG_ERROR, kTag,
+            "Could not initialize engine");
     }
 
     if (!engine_) {
         setStatus("ENGINE_INIT_FAILED");
 
-        std::unique_lock lock(mutex_);
-        while (!desired_.stopping) {
-            changed_.wait(lock);
-            appliedRevision_ = desired_.revision;
-            changed_.notify_all();
+        {
+            std::unique_lock lock(mutex_);
+
+            while (!desired_.stopping) {
+                changed_.wait(lock);
+
+                appliedRevision_ = desired_.revision;
+                changed_.notify_all();
+            }
         }
+
         setStatus("STOPPED");
         return;
     }
@@ -145,13 +188,17 @@ void RenderThread::run() noexcept {
 
     WindowRef retainedWindow;
     EglSession egl;
+
     auto wake = Clock::time_point::max();
     auto previousFrame = Clock::time_point{};
+
     std::uint64_t observedRevision = 0;
     std::uint64_t graphicsGeneration = 0;
     std::uint64_t engineGeneration = 0;
+
     int renderWidth = 0;
     int renderHeight = 0;
+
     double activeTime = 0.0;
     bool graphicsReady = false;
 
@@ -161,47 +208,58 @@ void RenderThread::run() noexcept {
             egl.reset();
             retainedWindow.reset();
         }
+
         graphicsReady = false;
         previousFrame = Clock::time_point{};
     };
 
     for (;;) {
         State state;
+
         {
             std::unique_lock lock(mutex_);
+
             const auto updated = [this, &observedRevision] {
                 return desired_.revision != observedRevision;
             };
+
             if (wake == Clock::time_point::max()) {
                 changed_.wait(lock, updated);
             } else {
                 changed_.wait_until(lock, wake, updated);
             }
+
             state = desired_;
             observedRevision = state.revision;
         }
 
-        if (!state.canRender() || state.graphicsGeneration != graphicsGeneration) {
+        if (!state.canRender() ||
+            state.graphicsGeneration != graphicsGeneration) {
+
             releaseGraphics();
             graphicsGeneration = state.graphicsGeneration;
         }
 
         if (state.engineGeneration != engineGeneration) {
             releaseGraphics();
+
             setStatus("ENGINE_RELOADING");
 
             try {
                 auto replacement = createEngine(data_);
+
                 if (replacement) {
                     engine_ = std::move(replacement);
                 }
             } catch (const std::exception& error) {
-                __android_log_print(ANDROID_LOG_ERROR, kTag,
-                                    "Could not reload game resources: %s",
-                                    error.what());
+                __android_log_print(
+                    ANDROID_LOG_ERROR, kTag,
+                    "Could not reload game resources: %s",
+                    error.what());
             } catch (...) {
-                __android_log_print(ANDROID_LOG_ERROR, kTag,
-                                    "Could not reload game resources");
+                __android_log_print(
+                    ANDROID_LOG_ERROR, kTag,
+                    "Could not reload game resources");
             }
 
             engineGeneration = state.engineGeneration;
@@ -211,15 +269,19 @@ void RenderThread::run() noexcept {
             std::lock_guard lock(mutex_);
             appliedRevision_ = observedRevision;
         }
+
         changed_.notify_all();
 
         if (state.stopping) {
             releaseGraphics();
+
             if (!eglReleaseThread()) {
-                __android_log_print(ANDROID_LOG_ERROR, kTag,
-                                    "eglReleaseThread failed: 0x%04x",
-                                    eglGetError());
+                __android_log_print(
+                    ANDROID_LOG_ERROR, kTag,
+                    "eglReleaseThread failed: 0x%04x",
+                    eglGetError());
             }
+
             setStatus("STOPPED");
             return;
         }
@@ -241,10 +303,12 @@ void RenderThread::run() noexcept {
 
         if (!graphicsReady) {
             retainedWindow = state.window;
+
             setStatus("EGL_ATTACHING");
 
             if (!egl.attach(retainedWindow.get())) {
                 setStatus("EGL_ATTACH_FAILED");
+
                 releaseGraphics();
                 wake = Clock::now() + kRetryDelay;
                 continue;
@@ -254,40 +318,49 @@ void RenderThread::run() noexcept {
 
             if (!engine_->createGraphics()) {
                 setStatus("GRAPHICS_CREATE_FAILED");
+
                 releaseGraphics();
                 wake = Clock::now() + kRetryDelay;
                 continue;
             }
 
             graphicsReady = true;
+
             renderWidth = 0;
             renderHeight = 0;
         }
 
-        if (renderWidth != state.width || renderHeight != state.height) {
+        if (renderWidth != state.width ||
+            renderHeight != state.height) {
+
             int width = 0;
             int height = 0;
 
             if (!egl.querySize(width, height)) {
                 setStatus("EGL_QUERY_SIZE_FAILED");
+
                 releaseGraphics();
                 wake = Clock::now() + kRetryDelay;
                 continue;
             }
 
-            if (width != renderWidth || height != renderHeight) {
+            if (width != renderWidth ||
+                height != renderHeight) {
+
                 engine_->resize(width, height);
+
                 renderWidth = width;
                 renderHeight = height;
             }
         }
 
-        const double delta = previousFrame == Clock::time_point{}
-            ? 0.0
-            : std::min(
-                std::chrono::duration<double>(
-                    frameStart - previousFrame).count(),
-                0.25);
+        const double delta =
+            previousFrame == Clock::time_point{}
+                ? 0.0
+                : std::min(
+                    std::chrono::duration<double>(
+                        frameStart - previousFrame).count(),
+                    0.25);
 
         previousFrame = frameStart;
         activeTime += delta;
@@ -296,12 +369,14 @@ void RenderThread::run() noexcept {
 
         if (!egl.swap()) {
             setStatus("EGL_SWAP_FAILED");
+
             releaseGraphics();
             wake = Clock::now() + kRetryDelay;
             continue;
         }
 
         setStatus("RENDERING");
+
         wake = frameStart + kFramePeriod;
     }
 }
