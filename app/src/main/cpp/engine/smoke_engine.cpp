@@ -577,22 +577,34 @@ public:
     explicit ModelPreviewEngine(std::vector<CpuMesh> meshes)
         : meshes_(std::move(meshes)) {}
 
+    const char* graphicsError() const noexcept override {
+        return graphicsError_;
+    }
+
     bool createGraphics() noexcept override {
+        graphicsError_ = "GRAPHICS_CREATE_FAILED";
+
         const GLuint vs =
             compileShader(GL_VERTEX_SHADER, kVertexShader);
+
+        if (!vs) {
+            graphicsError_ = "VERTEX_SHADER_COMPILE_FAILED";
+            return false;
+        }
 
         const GLuint fs =
             compileShader(GL_FRAGMENT_SHADER, kFragmentShader);
 
-        if (!vs || !fs) {
-            if (vs) glDeleteShader(vs);
-            if (fs) glDeleteShader(fs);
+        if (!fs) {
+            graphicsError_ = "FRAGMENT_SHADER_COMPILE_FAILED";
+            glDeleteShader(vs);
             return false;
         }
 
         program_ = glCreateProgram();
 
         if (!program_) {
+            graphicsError_ = "PROGRAM_CREATE_FAILED";
             glDeleteShader(vs);
             glDeleteShader(fs);
             return false;
@@ -627,6 +639,7 @@ public:
                 "Program link error: %s",
                 log);
 
+            graphicsError_ = "PROGRAM_LINK_FAILED";
             releaseGraphics();
             return false;
         }
@@ -638,6 +651,7 @@ public:
             glGetUniformLocation(program_, "uAspect");
 
         if (angleLocation_ < 0 || aspectLocation_ < 0) {
+            graphicsError_ = "UNIFORM_NOT_FOUND";
             releaseGraphics();
             return false;
         }
@@ -645,12 +659,15 @@ public:
         glEnable(GL_DEPTH_TEST);
         glDepthFunc(GL_LEQUAL);
 
+        while (glGetError() != GL_NO_ERROR) {}
+
         for (const auto& source : meshes_) {
             if (source.vertices.empty()) continue;
 
             if (source.vertices.size() >
                 static_cast<std::size_t>(
                     std::numeric_limits<GLsizei>::max())) {
+                graphicsError_ = "VERTEX_COUNT_INVALID";
                 releaseGraphics();
                 return false;
             }
@@ -658,6 +675,7 @@ public:
             if (source.indices.size() >
                 static_cast<std::size_t>(
                     std::numeric_limits<GLsizei>::max())) {
+                graphicsError_ = "INDEX_COUNT_INVALID";
                 releaseGraphics();
                 return false;
             }
@@ -702,6 +720,7 @@ public:
                     glDeleteBuffers(1, &gpu.vertexBuffer);
                 }
 
+                graphicsError_ = "GPU_OBJECT_CREATE_FAILED";
                 releaseGraphics();
                 return false;
             }
@@ -748,6 +767,7 @@ public:
                     glDeleteBuffers(1, &gpu.vertexBuffer);
                     glDeleteVertexArrays(1, &gpu.vao);
 
+                    graphicsError_ = "INDEX_BUFFER_CREATE_FAILED";
                     releaseGraphics();
                     return false;
                 }
@@ -781,6 +801,7 @@ public:
                 glDeleteBuffers(1, &gpu.vertexBuffer);
                 glDeleteVertexArrays(1, &gpu.vao);
 
+                graphicsError_ = "GPU_UPLOAD_FAILED";
                 releaseGraphics();
                 return false;
             }
@@ -792,6 +813,7 @@ public:
         glBindBuffer(GL_ARRAY_BUFFER, 0);
 
         if (gpuMeshes_.empty()) {
+            graphicsError_ = "EMPTY_GPU_MESHES";
             releaseGraphics();
             return false;
         }
@@ -802,6 +824,7 @@ public:
             "GLES model preview ready: %zu meshes",
             gpuMeshes_.size());
 
+        graphicsError_ = "OK";
         return true;
     }
 
@@ -891,6 +914,8 @@ private:
         angleLocation_ = -1;
         aspectLocation_ = -1;
     }
+
+    const char* graphicsError_ = "GRAPHICS_CREATE_FAILED";
 
     std::vector<CpuMesh> meshes_;
     std::vector<GpuMesh> gpuMeshes_;
