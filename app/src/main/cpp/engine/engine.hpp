@@ -23,6 +23,10 @@ public:
         return "GRAPHICS_CREATE_FAILED";
     }
 
+    virtual const char* diagnostics() const noexcept {
+        return nullptr;
+    }
+
     virtual void resize(int width, int height) noexcept = 0;
     virtual void render(FrameTime time) noexcept = 0;
     virtual void abandonGraphics() noexcept = 0;
