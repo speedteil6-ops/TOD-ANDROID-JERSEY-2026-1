@@ -271,25 +271,20 @@ Java_dev_todjersey_android_MainActivity_nativeValidateTextures(
 }
 
 
-extern "C" extern "C"  JNIEXPORT jstring JNICALL
-Java_dev_todjersey_android_MainActivity_nativeValidateModels(
-    JNIEnv* env, jclass, jstring directory) {
+extern "C" JNIEXPORT jstring JNICALL
+Java_dev_todjersey_android_MainActivity_nativeGetRendererStatus(
+    JNIEnv* env, jclass, jlong handle) {
 
-    if (!directory) return env->NewStringUTF("Missing directory");
+    const auto renderer = findRenderer(handle);
 
-    const char* chars = env->GetStringUTFChars(directory, nullptr);
-    if (!chars) return env->NewStringUTF("Cannot read directory");
+    if (!renderer) {
+        return env->NewStringUTF("RENDERER_NOT_FOUND");
+    }
 
-    std::string root(chars);
-    env->ReleaseStringUTFChars(directory, chars);
+    const std::string currentStatus = renderer->status();
 
-    try {
-        tod::assets::GameData data(root);
-        auto archive = data.loadNaz("blocks.naz");
-
-        if (!archive.value) {
-            return env->NewStringUTF("Cannot load blocks.naz");
-        }
+    return env->NewStringUTF(currentStatus.c_str());
+}
 
         tod::assets::ModelReader reader;
 
