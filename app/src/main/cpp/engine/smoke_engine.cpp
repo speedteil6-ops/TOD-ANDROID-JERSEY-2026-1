@@ -17,7 +17,7 @@
 #include <sstream>
 #include <string>
 #include <utility>
-#include <vector>
+# nclude <vector>
 
 namespace tod {
 #define graphicsError_ graphicsStatus_
@@ -50,7 +50,7 @@ float dot(Vec3 a, Vec3 b) noexcept {
 
 Vec3 cross(Vec3 a, Vec3 b) noexcept {
     return {
-        a.y * b.z - a.z * b.x,
+        a.y * b.z - a.z * b.y,
         a.z * b.x - a.x * b.z,
         a.x * b.y - a.y * b.x
     };
@@ -338,6 +338,75 @@ bool loadModelTextures(
 
     for (const auto& name : model.textures) {
         modelKeys.push_back(textureKey(name));
+    }            const Vec3 position =
+                transformPoint(transform, localPosition);
+
+            const Vec3 normal =
+                normalize(rotate(transform.rotation, localNormal));
+
+            if (!std::isfinite(position.x) ||
+                !std::isfinite(position.y) ||
+                !std::isfinite(position.z)) {
+                return false;
+            }
+
+            minimum.x = std::min(minimum.x, position.x);
+            minimum.y = std::min(minimum.y, position.y);
+            minimum.z = std::min(minimum.z, position.z);
+
+            maximum.x = std::max(maximum.x, position.x);
+            maximum.y = std::max(maximum.y, position.y);
+            maximum.z = std::max(maximum.z, position.z);
+
+            mesh.vertices.push_back({
+                position,
+                normal,
+                {vertex.uv0[0], vertex.uv0[1]}
+            });
+        }
+
+        output.push_back(std::move(mesh));
+    }
+
+    if (output.empty()) return false;
+
+    const Vec3 center = mul(add(minimum, maximum), 0.5F);
+    const Vec3 extent = sub(maximum, minimum);
+
+    const float largest = std::max({
+        extent.x, extent.y, extent.z
+    });
+
+    if (!std::isfinite(largest) || largest < 0.000001F) {
+        return false;
+    }
+
+    const float scale = 1.6F / largest;
+
+    for (auto& mesh : output) {
+        for (auto& vertex : mesh.vertices) {
+            vertex.position = mul(
+                sub(vertex.position, center), scale);
+        }
+    }
+
+    return true;
+}
+
+bool loadModelTextures(
+    const assets::MainResources& main,
+    const std::vector<assets::MainAssetInfo>& descriptors,
+    const assets::ModelResource& model,
+    std::vector<assets::RgbaImage>& output) {
+
+    output.clear();
+    output.resize(model.textures.size());
+
+    std::vector<std::string> modelKeys;
+    modelKeys.reserve(model.textures.size());
+
+    for (const auto& name : model.textures) {
+        modelKeys.push_back(textureKey(name));
     }
 
     std::size_t nextPayloadIndex = 0;
@@ -511,6 +580,11 @@ bool loadFirstModel(
 
         assets::ModelReader reader;
 
+        const std::vector<std::string> preferredModels = {
+            "/data/characters/ram/ram.model",
+            "/data/animals/chicken/chicken.model"
+        };
+
         for (const auto& entry : archive.value->entries()) {
             std::string path = entry.path;
 
@@ -532,50 +606,66 @@ bool loadFirstModel(
             auto descriptors = main.value->indexPcDescriptors(issue);
             if (!descriptors) continue;
 
-            for (const auto& asset : *descriptors) {
-                if (asset.type != assets::MainAssetType::model) {
-                    continue;
-                }
-
-                assets::ModelResource candidate;
-
-                if (!reader.read(
-                        *main.value, asset, candidate, issue)) {
-                    continue;
-                }
-
-                bool hasVertices = false;
-
-                for (const auto& mesh : candidate.meshes) {
-                    if (!mesh.vertices.empty()) {
-                        hasVertices = true;
-                        break;
+            for (const auto& preferred : preferredModels) {                for (const auto& asset : *descriptors) {
+                    if (asset.type != assets::MainAssetType::model) {
+                        continue;
                     }
+
+                    std::string name = asset.name;
+                    std::transform(
+                        name.begin(), name.end(), name.begin(),
+                        [](unsigned char c) {
+                            return static_cast<char>(std::tolower(c));
+                        });
+
+                    if (name != preferred) continue;
+
+                    assets::ModelResource candidate;
+
+                    if (!reader.read(
+                            *main.value, asset, candidate, issue)) {
+                        continue;
+                    }
+
+                    bool hasVertices = false;
+
+                    for (const auto& mesh : candidate.meshes) {
+                        if (!mesh.vertices.empty()) {
+                            hasVertices = true;
+                            break;
+                        }
+                    }
+
+                    if (!hasVertices) continue;
+
+                    std::vector<assets::RgbaImage> candidateTextures;
+
+                    loadModelTextures(
+                        *main.value, *descriptors,
+                        candidate, candidateTextures);
+
+                    bindMeshTexturesByAssetReference(
+                        candidate, *descriptors);
+
+                    output = std::move(candidate);
+                    textures = std::move(candidateTextures);
+
+                    __android_log_print(
+                        ANDROID_LOG_INFO, kTag,
+                        "Loaded preferred model %s: pivots=%zu meshes=%zu textures=%zu",
+                        output.name.c_str(),
+                        output.pivots.size(),
+                        output.meshes.size(),
+                        output.textures.size());
+
+                    return true;
                 }
-
-                if (!hasVertices) continue;
-
-                loadModelTextures(
-                    *main.value, *descriptors, candidate, textures);
-
-                bindMeshTexturesByAssetReference(candidate, *descriptors);
-
-                output = std::move(candidate);
-
-                __android_log_print(
-                    ANDROID_LOG_INFO, kTag,
-                    "Loaded model %s: pivots=%zu meshes=%zu textures=%zu",
-                    output.name.c_str(),
-                    output.pivots.size(),
-                    output.meshes.size(),
-                    output.textures.size());
-
-                return true;
             }
         }
 
         __android_log_print(
-            ANDROID_LOG_ERROR, kTag, "No readable model found");
+            ANDROID_LOG_ERROR, kTag,
+            "Preferred Ram and chicken models not found");
 
     } catch (...) {
         __android_log_print(
@@ -584,7 +674,6 @@ bool loadFirstModel(
 
     return false;
 }
-
 GLenum primitiveToGl(
     assets::ModelPrimitive primitive) noexcept {
 
@@ -763,7 +852,7 @@ public:
 
     const char* graphicsError() const noexcept override {
         if (shaderError_[0] != '\0') return shaderError_;
-        return graphicsError_;
+        return graphicsError;
     }
 
     const char* diagnostics() const noexcept override {
@@ -786,8 +875,7 @@ public:
 
         if (!fs) {
             graphicsError_ = "FRAGMENT_SHADER_COMPILE_FAILED";
-            glDeleteShader(vs);
-            return false;
+            glDeleteShader(vs);            return false;
         }
 
         program_ = glCreateProgram();
@@ -1056,9 +1144,7 @@ public:
                 }
 
                 glDeleteBuffers(1, &gpu.vertexBuffer);
-                glDeleteVertexArrays(1, &gpu.vao);
-
-                graphicsError_ = "GPU_UPLOAD_FAILED";
+                glDeleteVertexArrays(1, &gpu.vao);                graphicsError_ = "GPU_UPLOAD_FAILED";
                 releaseGraphics();
                 return false;
             }
