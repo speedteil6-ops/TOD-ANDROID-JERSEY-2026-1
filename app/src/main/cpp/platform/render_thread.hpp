@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <thread>
 
 namespace tod {
@@ -29,6 +30,8 @@ public:
     void reloadResources() noexcept;
     void shutdown() noexcept;
 
+    std::string status() const;
+
 private:
     struct State {
         WindowRef window;
@@ -41,17 +44,23 @@ private:
         std::uint64_t engineGeneration = 0;
 
         bool canRender() const noexcept {
-            return resumed && window && width > 0 && height > 0 && !stopping;
+            return resumed && window &&
+                   width > 0 && height > 0 && !stopping;
         }
     };
 
     void run() noexcept;
+    void setStatus(const char* value);
 
     assets::GameData data_;
     std::unique_ptr<Engine> engine_;
-    std::mutex mutex_;
+
+    mutable std::mutex mutex_;
     std::condition_variable changed_;
+
     State desired_;
+    std::string status_ = "WAITING_FOR_SURFACE";
+
     std::uint64_t appliedRevision_ = 0;
     std::once_flag shutdownOnce_;
     std::thread worker_;
