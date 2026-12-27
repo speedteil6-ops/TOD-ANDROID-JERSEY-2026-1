@@ -378,7 +378,11 @@ void RenderThread::run() noexcept {
             continue;
         }
 
-        setStatus("RENDERING");
+        const char* diagnostic = engine_->diagnostics();
+setStatus(
+    diagnostic && diagnostic[0]
+        ? diagnostic
+        : "RENDERING");
 
         wake = frameStart + kFramePeriod;
     }
