@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <exception>
 #include <utility>
 
 namespace tod {
@@ -27,6 +28,19 @@ RenderThread::~RenderThread() {
     shutdown();
 }
 
+std::string RenderThread::status() const {
+    std::lock_guard lock(mutex_);
+    return status_;
+}
+
+void RenderThread::setStatus(const char* value) {
+    {
+        std::lock_guard lock(mutex_);
+        status_ = value;
+    }
+    __android_log_print(ANDROID_LOG_INFO, kTag, "Renderer status: %s", value);
+}
+
 void RenderThread::setWindow(WindowRef window) noexcept {
     std::unique_lock lock(mutex_);
     if (desired_.stopping) {
@@ -43,7 +57,6 @@ void RenderThread::setWindow(WindowRef window) noexcept {
     const auto revision = ++desired_.revision;
     changed_.notify_all();
 
-    // SurfaceHolder requires rendering to be finished before destruction returns.
     if (!desired_.window) {
         changed_.wait(lock, [this, revision] { return appliedRevision_ >= revision; });
     }
@@ -103,24 +116,33 @@ void RenderThread::shutdown() noexcept {
 }
 
 void RenderThread::run() noexcept {
+    setStatus("ENGINE_INITIALIZING");
+
     try {
         engine_ = createEngine(data_);
     } catch (const std::exception& error) {
-        __android_log_print(ANDROID_LOG_ERROR, kTag, "Could not initialize engine: %s", error.what());
+        __android_log_print(ANDROID_LOG_ERROR, kTag,
+                            "Could not initialize engine: %s", error.what());
     } catch (...) {
-        __android_log_print(ANDROID_LOG_ERROR, kTag, "Could not initialize engine");
+        __android_log_print(ANDROID_LOG_ERROR, kTag,
+                            "Could not initialize engine");
     }
+
     if (!engine_) {
-        // Keep lifecycle acknowledgements alive even if allocation failed, so
-        // SurfaceHolder teardown can never wait forever on a dead render thread.
+        setStatus("ENGINE_INIT_FAILED");
+
         std::unique_lock lock(mutex_);
         while (!desired_.stopping) {
             changed_.wait(lock);
             appliedRevision_ = desired_.revision;
             changed_.notify_all();
         }
+        setStatus("STOPPED");
         return;
     }
+
+    setStatus("WAITING_FOR_SURFACE");
+
     WindowRef retainedWindow;
     EglSession egl;
     auto wake = Clock::time_point::max();
@@ -133,7 +155,6 @@ void RenderThread::run() noexcept {
     double activeTime = 0.0;
     bool graphicsReady = false;
 
-    // Destroy EGL before giving up the worker's reference to the native window.
     const auto releaseGraphics = [&] {
         if (retainedWindow) {
             engine_->abandonGraphics();
@@ -164,23 +185,28 @@ void RenderThread::run() noexcept {
             releaseGraphics();
             graphicsGeneration = state.graphicsGeneration;
         }
+
         if (state.engineGeneration != engineGeneration) {
             releaseGraphics();
+            setStatus("ENGINE_RELOADING");
+
             try {
                 auto replacement = createEngine(data_);
-                if (replacement) engine_ = std::move(replacement);
+                if (replacement) {
+                    engine_ = std::move(replacement);
+                }
             } catch (const std::exception& error) {
-                __android_log_print(ANDROID_LOG_ERROR, kTag, "Could not reload game resources: %s", error.what());
+                __android_log_print(ANDROID_LOG_ERROR, kTag,
+                                    "Could not reload game resources: %s",
+                                    error.what());
             } catch (...) {
-                __android_log_print(ANDROID_LOG_ERROR, kTag, "Could not reload game resources");
+                __android_log_print(ANDROID_LOG_ERROR, kTag,
+                                    "Could not reload game resources");
             }
+
             engineGeneration = state.engineGeneration;
         }
 
-        if (state.stopping && !eglReleaseThread()) {
-            __android_log_print(ANDROID_LOG_ERROR, kTag, "eglReleaseThread failed: 0x%04x",
-                                eglGetError());
-        }
         {
             std::lock_guard lock(mutex_);
             appliedRevision_ = observedRevision;
@@ -188,17 +214,46 @@ void RenderThread::run() noexcept {
         changed_.notify_all();
 
         if (state.stopping) {
+            releaseGraphics();
+            if (!eglReleaseThread()) {
+                __android_log_print(ANDROID_LOG_ERROR, kTag,
+                                    "eglReleaseThread failed: 0x%04x",
+                                    eglGetError());
+            }
+            setStatus("STOPPED");
             return;
         }
+
         if (!state.canRender()) {
+            if (!state.window) {
+                setStatus("WAITING_FOR_SURFACE");
+            } else if (!state.resumed) {
+                setStatus("WAITING_FOR_RESUME");
+            } else {
+                setStatus("WAITING_FOR_SIZE");
+            }
+
             wake = Clock::time_point::max();
             continue;
         }
 
         const auto frameStart = Clock::now();
+
         if (!graphicsReady) {
             retainedWindow = state.window;
-            if (!egl.attach(retainedWindow.get()) || !engine_->createGraphics()) {
+            setStatus("EGL_ATTACHING");
+
+            if (!egl.attach(retainedWindow.get())) {
+                setStatus("EGL_ATTACH_FAILED");
+                releaseGraphics();
+                wake = Clock::now() + kRetryDelay;
+                continue;
+            }
+
+            setStatus("GRAPHICS_INITIALIZING");
+
+            if (!engine_->createGraphics()) {
+                setStatus("GRAPHICS_CREATE_FAILED");
                 releaseGraphics();
                 wake = Clock::now() + kRetryDelay;
                 continue;
@@ -209,15 +264,17 @@ void RenderThread::run() noexcept {
             renderHeight = 0;
         }
 
-        // EGL can report the old geometry until the first swap after a resize.
         if (renderWidth != state.width || renderHeight != state.height) {
             int width = 0;
             int height = 0;
+
             if (!egl.querySize(width, height)) {
+                setStatus("EGL_QUERY_SIZE_FAILED");
                 releaseGraphics();
                 wake = Clock::now() + kRetryDelay;
                 continue;
             }
+
             if (width != renderWidth || height != renderHeight) {
                 engine_->resize(width, height);
                 renderWidth = width;
@@ -226,17 +283,25 @@ void RenderThread::run() noexcept {
         }
 
         const double delta = previousFrame == Clock::time_point{}
-            ? 0.0 : std::min(std::chrono::duration<double>(frameStart - previousFrame).count(), 0.25);
+            ? 0.0
+            : std::min(
+                std::chrono::duration<double>(
+                    frameStart - previousFrame).count(),
+                0.25);
+
         previousFrame = frameStart;
         activeTime += delta;
+
         engine_->render({delta, activeTime});
 
         if (!egl.swap()) {
-            // A lost context or invalid surface invalidates all graphics objects.
+            setStatus("EGL_SWAP_FAILED");
             releaseGraphics();
             wake = Clock::now() + kRetryDelay;
             continue;
         }
+
+        setStatus("RENDERING");
         wake = frameStart + kFramePeriod;
     }
 }
