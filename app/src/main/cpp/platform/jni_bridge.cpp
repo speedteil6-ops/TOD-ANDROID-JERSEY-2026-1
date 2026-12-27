@@ -388,7 +388,7 @@ Java_dev_todjersey_android_MainActivity_nativeValidateModels(
         return env->NewStringUTF("Unexpected model validation failure");
     }
 }
- JNIEXPORT jlong JNICALL
+extern "C" JNIEXPORT jlong JNICALL
 Java_dev_todjersey_android_MainActivity_nativeCreate(
     JNIEnv* env, jclass, jstring directory) {
 
