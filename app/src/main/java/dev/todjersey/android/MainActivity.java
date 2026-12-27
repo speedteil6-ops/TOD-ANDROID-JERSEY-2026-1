@@ -210,7 +210,7 @@ public final class MainActivity extends Activity
                 importButton.setEnabled(true);
 
                     if (success) {
-    status.append("\n\nRenderer temporarily disabled for test.");
+    startRenderer(directory);
                     }
             });
         });
