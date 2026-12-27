@@ -3,6 +3,7 @@
 #include "assets/archive_readers.hpp"
 #include "assets/texture_asset_decoder.hpp"
 #include "assets/model_reader.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
@@ -270,21 +271,29 @@ Java_dev_todjersey_android_MainActivity_nativeValidateTextures(
     }
 }
 
-
 extern "C" JNIEXPORT jstring JNICALL
-Java_dev_todjersey_android_MainActivity_nativeGetRendererStatus(
-    JNIEnv* env, jclass, jlong handle) {
+Java_dev_todjersey_android_MainActivity_nativeValidateModels(
+    JNIEnv* env, jclass, jstring directory) {
 
-    const auto renderer = findRenderer(handle);
-
-    if (!renderer) {
-        return env->NewStringUTF("RENDERER_NOT_FOUND");
+    if (!directory) {
+        return env->NewStringUTF("Missing directory");
     }
 
-    const std::string currentStatus = renderer->status();
+    const char* chars = env->GetStringUTFChars(directory, nullptr);
+    if (!chars) {
+        return env->NewStringUTF("Cannot read directory");
+    }
 
-    return env->NewStringUTF(currentStatus.c_str());
-}
+    std::string root(chars);
+    env->ReleaseStringUTFChars(directory, chars);
+
+    try {
+        tod::assets::GameData data(root);
+        auto archive = data.loadNaz("blocks.naz");
+
+        if (!archive.value) {
+            return env->NewStringUTF("Cannot load blocks.naz");
+        }
 
         tod::assets::ModelReader reader;
 
@@ -383,6 +392,21 @@ Java_dev_todjersey_android_MainActivity_nativeGetRendererStatus(
         return env->NewStringUTF("Unexpected model validation failure");
     }
 }
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_dev_todjersey_android_MainActivity_nativeGetRendererStatus(
+    JNIEnv* env, jclass, jlong handle) {
+
+    const auto renderer = findRenderer(handle);
+
+    if (!renderer) {
+        return env->NewStringUTF("RENDERER_NOT_FOUND");
+    }
+
+    const std::string currentStatus = renderer->status();
+    return env->NewStringUTF(currentStatus.c_str());
+}
+
 extern "C" JNIEXPORT jlong JNICALL
 Java_dev_todjersey_android_MainActivity_nativeCreate(
     JNIEnv* env, jclass, jstring directory) {
