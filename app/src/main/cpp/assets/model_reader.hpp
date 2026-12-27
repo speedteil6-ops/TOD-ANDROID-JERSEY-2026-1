@@ -37,19 +37,33 @@ struct ModelSkinWeights {
 
 struct ModelPivot {
     std::array<float, 3> position{};
-    // Stored in source order x, y, z, w. Coordinate conversion is a later stage.
     std::array<float, 4> rotation{};
     std::string name;
     std::int32_t parentIndex = -1;
     std::uint32_t meshCount = 0;
 };
 
+struct ModelTextureReference {
+    std::uint64_t textureAssetOffset = 0;
+    std::string name;
+};
+
 struct ModelMesh {
     std::uint32_t pivotIndex = 0;
+
+    // -1 means that no verified global texture mapping exists yet.
     std::int32_t textureIndex = -1;
+
+    std::vector<ModelTextureReference> textureReferences;
+    std::vector<std::uint32_t> textureSetIndices;
+
+    // Raw 32-bit values are preserved until their exact runtime meaning is mapped.
+    std::vector<std::uint32_t> envMapCoefficientBits;
+
     std::uint32_t lodLevel = 0;
     ModelPrimitive primitive = ModelPrimitive::triangleStrip;
     bool skinned = false;
+
     std::vector<ModelVertex> vertices;
     std::vector<std::uint16_t> indices;
     std::vector<ModelSkinWeights> skin;
@@ -62,13 +76,12 @@ struct ModelResource {
     std::vector<ModelMesh> meshes;
 };
 
-// Reads a type-3 ModelAsset from the MAIN INFO region. It deliberately does not
-// use the per-resource payload: model geometry and pointer-linked records live in INFO.
 class ModelReader final {
 public:
     bool read(const ByteSource& info, std::uint64_t modelInfoOffset,
               std::string_view resourceName, ModelResource& output,
               ArchiveIssue& issue) const noexcept;
+
     bool read(const MainResources& main, const MainAssetInfo& asset,
               ModelResource& output, ArchiveIssue& issue) const noexcept;
 };
