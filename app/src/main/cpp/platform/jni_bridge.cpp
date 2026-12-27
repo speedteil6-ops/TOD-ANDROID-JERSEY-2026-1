@@ -191,8 +191,8 @@ Java_dev_todjersey_android_MainActivity_nativeValidateModels(
         std::size_t mainFiles = 0, indexedMain = 0, modelDescriptors = 0;
         std::size_t checked = 0, parsed = 0, failed = 0, emptyModels = 0;
         std::uint64_t meshes = 0, vertices = 0, indices = 0, skinnedMeshes = 0;
-        std::ostringstream failures, emptyList;
-        std::size_t failureLines = 0, emptyLines = 0;
+        std::ostringstream failures, emptyList, catalog;
+        std::size_t failureLines = 0, emptyLines = 0, catalogLines = 0;
 
         for (const auto& entry : archive.value->entries()) {
             if (!endsWithMain(entry.path)) continue;
@@ -223,10 +223,38 @@ Java_dev_todjersey_android_MainActivity_nativeValidateModels(
                 }
                 ++parsed;
                 meshes += model.meshes.size();
+                std::uint64_t modelVertices = 0;
+                std::uint64_t modelIndices = 0;
+                std::size_t modelSkinnedMeshes = 0;
                 for (const auto& mesh : model.meshes) {
+                    modelVertices += mesh.vertices.size();
+                    modelIndices += mesh.indices.size();
                     vertices += mesh.vertices.size();
                     indices += mesh.indices.size();
-                    if (mesh.skinned) ++skinnedMeshes;
+                    if (mesh.skinned) {
+                        ++skinnedMeshes;
+                        ++modelSkinnedMeshes;
+                    }
+                }
+                if (catalogLines < 40) {
+                    if (catalogLines) catalog << "\n";
+                    catalog << model.name
+                            << " | pivots: " << model.pivots.size()
+                            << " | meshes: " << model.meshes.size()
+                            << " | vertices: " << modelVertices
+                            << " | indices: " << modelIndices
+                            << " | textures: " << model.textures.size()
+                            << " | skinned: " << modelSkinnedMeshes;
+                    if (!model.textures.empty()) {
+                        catalog << "\n  TEXTURES: ";
+                        const std::size_t shown = std::min<std::size_t>(3, model.textures.size());
+                        for (std::size_t texture = 0; texture < shown; ++texture) {
+                            if (texture) catalog << ", ";
+                            catalog << model.textures[texture];
+                        }
+                        if (model.textures.size() > shown) catalog << ", ...";
+                    }
+                    ++catalogLines;
                 }
                 if (model.meshes.empty()) {
                     ++emptyModels;
@@ -247,6 +275,8 @@ Java_dev_todjersey_android_MainActivity_nativeValidateModels(
             << "\nFailed: " << failed << "\nEmpty models: " << emptyModels
             << "\nMeshes: " << meshes << "\nVertices: " << vertices
             << "\nIndices: " << indices << "\nSkinned meshes: " << skinnedMeshes;
+        if (catalogLines) out << "\n\nMODEL CATALOG (first " << catalogLines
+                               << " of " << parsed << "):\n" << catalog.str();
         if (failureLines) out << "\n\nFIRST FAILURES:\n" << failures.str();
         if (emptyLines) out << "\n\nEMPTY MODELS:\n" << emptyList.str();
         return env->NewStringUTF(out.str().c_str());
