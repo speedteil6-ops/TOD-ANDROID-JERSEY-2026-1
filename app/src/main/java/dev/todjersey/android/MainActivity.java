@@ -555,7 +555,7 @@ public final class MainActivity extends Activity
                     animationButton.setText("Анимация Рама");
                     animationButton.setEnabled(false);
                     nativeSetRamPreviewEnabled(nativeHandle, false);
-                    status.append("\\nЗапрошен запуск импортированной оригинальной кат-сцены.");
+                    status.append("\nЗапрошен запуск импортированной оригинальной кат-сцены.");
                 }
                 showDiagnosticsOnError();
             });
