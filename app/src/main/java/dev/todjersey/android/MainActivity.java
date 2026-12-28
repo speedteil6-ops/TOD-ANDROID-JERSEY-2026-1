@@ -551,10 +551,10 @@ public final class MainActivity extends Activity
         Surface created = holder.getSurface();
         recordSurfaceEvent("Android Surface created: valid="
                 + (created != null && created.isValid()) + ".");
-        // Surface callbacks can arrive while Android is still completing the
-        // resume/layout transition. Attempt immediately, then keep a bounded
-        // retry alive so a transiently invalid Surface cannot strand the renderer.
-        attachSurface();
+        // Never call JNI/EGL synchronously from SurfaceHolder callbacks.
+        // Defer attachment until Android has returned from surfaceCreated and
+        // the new Surface is fully published to the view.
+        recordSurfaceEvent("Surface attach queued after surfaceCreated.");
         if (nativeHandle != 0) {
             mainHandler.removeCallbacks(surfaceAttachRetry);
             surfaceRetryCount = 0;
