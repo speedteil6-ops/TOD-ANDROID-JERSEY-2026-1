@@ -4,6 +4,7 @@
 
 #include <GLES3/gl3.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -24,6 +25,21 @@ public:
     GlesMeshBuffer& operator=(GlesMeshBuffer&& other) noexcept;
 
     bool upload(const assets::ModelMesh& mesh) noexcept;
+
+    // Uploads an interleaved position/normal/UV0 stream for CPU-skinned meshes.
+    // The vertex layout must match the private Vertex structure below.
+    bool uploadDynamic(
+        const void* vertexData,
+        std::size_t vertexCount,
+        const std::uint16_t* indices,
+        std::size_t indexCount,
+        assets::ModelPrimitive primitive) noexcept;
+
+    // Replaces the complete dynamic vertex stream without rebuilding the VAO/EBO.
+    bool updateVertices(
+        const void* vertexData,
+        std::size_t vertexCount) noexcept;
+
     void draw() const noexcept;
 
     // Call only with the owning GLES context current.
