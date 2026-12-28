@@ -132,6 +132,37 @@ Java_dev_todjersey_android_MainActivity_nativeValidateNaz(
                 }
             }
         }
+
+        // Inventory archive paths referenced by the decoded cutscene fragments.
+        // A path match is evidence of presence only, not proof of playback support.
+        std::ostringstream nazCutscenePathMatches;
+        std::size_t nazCutscenePathMatchCount = 0;
+        for (const auto& entry : loaded.value->entries()) {
+            std::string lowerPath = entry.path;
+            std::transform(lowerPath.begin(), lowerPath.end(), lowerPath.begin(),
+                [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+            const bool cutscenePath =
+                lowerPath.find("cutsequence_final") != std::string::npos
+                || lowerPath.find("/cutsequences/") != std::string::npos
+                || lowerPath.find("intro_vignette") != std::string::npos
+                || lowerPath.find("eidos_vignette") != std::string::npos
+                || lowerPath.find("deadline_vignette") != std::string::npos
+                || lowerPath.find("attractmode") != std::string::npos
+                || lowerPath.find("mm030_010") != std::string::npos
+                || lowerPath.find("uk_mm030_ing_020") != std::string::npos
+                || lowerPath.find("uk_mm030_ing_030") != std::string::npos;
+            const bool videoOrAudio =
+                endsWithInsensitive(entry.path, ".bik")
+                || endsWithInsensitive(entry.path, ".wmv")
+                || endsWithInsensitive(entry.path, ".wav");
+            if (cutscenePath || videoOrAudio) {
+                ++nazCutscenePathMatchCount;
+                if (nazCutscenePathMatchCount <= 240) {
+                    nazCutscenePathMatches << "NAZ PATH | " << entry.path
+                        << " | size=" << entry.data.size << "\n";
+                }
+            }
+        }
         for (const auto& entry : loaded.value->entries()) {
             const bool levelFile = endsWithInsensitive(entry.path, ".map")
                 || endsWithInsensitive(entry.path, ".submap")
@@ -374,6 +405,10 @@ Java_dev_todjersey_android_MainActivity_nativeValidateNaz(
             << "\n\nRESOURCE TYPE COUNTS:";
         for (std::size_t i = 0; i < typeCounts.size(); ++i)
             out << "\n" << typeNames[i] << ": " << typeCounts[i];
+        out << "\n\nCUTSCENE PATH MATCHES IN NAZ (" << nazCutscenePathMatchCount
+            << "; path inventory only, not playback validation):\n"
+            << (nazCutscenePathMatchCount ? nazCutscenePathMatches.str()
+                                          : "No referenced cutscene/video/audio paths matched NAZ entries");
         out << "\n\nCUTSCENE RESOURCE CANDIDATES (" << cutsceneCandidateCount
             << "; bounded index, not playback validation):\n"
             << (cutsceneCandidates.tellp() > 0 ? cutsceneCandidates.str()
