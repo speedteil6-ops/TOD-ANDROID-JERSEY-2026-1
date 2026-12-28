@@ -158,6 +158,11 @@ void RenderThread::setProceduralAnimation(bool enabled) noexcept {
     proceduralAnimation_.store(enabled, std::memory_order_relaxed);
 }
 
+void RenderThread::setLoadTestEnabled(bool enabled) noexcept {
+    loadTestEnabled_.store(enabled, std::memory_order_relaxed);
+    recordEvent(std::string("LOAD_TEST: ") + (enabled ? "ON" : "OFF"));
+}
+
 void RenderThread::reloadResources() noexcept {
     std::lock_guard lock(mutex_);
 
@@ -447,6 +452,8 @@ void RenderThread::run() noexcept {
 
         engine_->setProceduralAnimation(
             proceduralAnimation_.load(std::memory_order_relaxed));
+        engine_->setLoadTestEnabled(
+            loadTestEnabled_.load(std::memory_order_relaxed));
         try {
             engine_->render({delta, activeTime});
         } catch (const std::exception& error) {
