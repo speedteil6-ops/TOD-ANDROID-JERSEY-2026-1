@@ -54,6 +54,7 @@ private:
     void run() noexcept;
     void setStatus(const char* value);
 
+    std::string gameDataPath_;
     assets::GameData data_;
     std::unique_ptr<Engine> engine_;
 

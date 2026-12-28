@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <exception>
+#include <fstream>
 #include <utility>
 
 namespace tod {
@@ -21,7 +22,9 @@ constexpr char kTag[] = "TodRender";
 } // namespace
 
 RenderThread::RenderThread(std::string gameDataPath)
-    : data_(std::move(gameDataPath)), worker_([this] { run(); }) {}
+    : gameDataPath_(gameDataPath),
+      data_(std::move(gameDataPath)),
+      worker_([this] { run(); }) {}
 
 RenderThread::~RenderThread() {
     shutdown();
@@ -33,13 +36,14 @@ std::string RenderThread::status() const {
 }
 
 void RenderThread::setStatus(const char* value) {
+    const std::string message = value ? value : "";
     bool changed = false;
 
     {
         std::lock_guard lock(mutex_);
 
-        if (status_ != value) {
-            status_ = value;
+        if (status_ != message) {
+            status_ = message;
             changed = true;
         }
     }
@@ -47,7 +51,20 @@ void RenderThread::setStatus(const char* value) {
     if (changed) {
         __android_log_print(
             ANDROID_LOG_INFO, kTag,
-            "Renderer status: %s", value);
+            "Renderer status: %s", message.c_str());
+
+        // Keep the latest native renderer diagnostics in the same private
+        // directory from which the Android diagnostics exporter reads.
+        try {
+            std::ofstream log(
+                gameDataPath_ + "/tod-diagnostics.log",
+                std::ios::out | std::ios::app);
+            if (log) {
+                log << message << "\n---\n";
+            }
+        } catch (...) {
+            // Logging is best-effort and must not interrupt rendering.
+        }
     }
 }
 

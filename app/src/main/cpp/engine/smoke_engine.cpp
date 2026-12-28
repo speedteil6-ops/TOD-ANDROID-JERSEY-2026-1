@@ -1033,10 +1033,18 @@ public:
         try {
             const std::string marker = "\nProcedural animation: ";
             const auto existing = diagnostics_.find(marker);
-            if (existing != std::string::npos) diagnostics_.resize(existing);
-            if (!diagnostics_.empty()) diagnostics_ += marker;
-            else diagnostics_ = "Procedural animation: ";
-            diagnostics_ += enabled ? "ON" : "OFF";
+            if (existing != std::string::npos) {
+                const auto valueStart = existing + marker.size();
+                const auto valueEnd = diagnostics_.find('\n', valueStart);
+                const auto valueLength = valueEnd == std::string::npos
+                    ? diagnostics_.size() - valueStart
+                    : valueEnd - valueStart;
+                diagnostics_.replace(
+                    valueStart, valueLength, enabled ? "ON" : "OFF");
+            } else if (!diagnostics_.empty()) {
+                diagnostics_ += marker;
+                diagnostics_ += enabled ? "ON" : "OFF";
+            }
         } catch (...) {
             // Diagnostics must never interrupt the render thread.
         }
