@@ -74,7 +74,7 @@ make install
 
 cp -a "$PREFIX/include/." "$OUT/include/"
 for component in avutil swresample avcodec avformat swscale; do
-  library="$(find "$PREFIX/lib" -maxdepth 1 -type f -name "lib${component}.so.*" | sort | head -n 1)"
+  library="$(find "$PREFIX/lib" -maxdepth 1 -name "lib${component}.so*" | sort | head -n 1)"
   if [[ -z "$library" ]]; then
     echo "Missing FFmpeg shared library: lib${component}.so" >&2
     exit 1
