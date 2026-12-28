@@ -1385,6 +1385,16 @@ public:
                     ? "No compatible animation clip loaded"
                     : animationDiagnostics_);
 
+        report << "\nUnmapped model pivots:";
+        std::size_t unmappedCount = 0;
+        for (std::size_t i = 0; i < pivots_.size(); ++i) {
+            if (i < boneTracks_.size() && boneTracks_[i] != nullptr) continue;
+            ++unmappedCount;
+            report << "\nP" << i << ": "
+                   << (pivots_[i].name.empty() ? "<EMPTY>" : pivots_[i].name);
+        }
+        if (unmappedCount == 0) report << " none";
+
         for (std::size_t i = 0; i < pivots_.size(); ++i) {
             if (proceduralJointForName(pivots_[i].name) != ProceduralJoint::none) {
                 report << "\nProcedural target P" << i << ": "
