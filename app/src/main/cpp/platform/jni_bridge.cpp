@@ -116,7 +116,10 @@ Java_dev_todjersey_android_MainActivity_nativeValidateNaz(
                 || endsWithInsensitive(entry.path, ".playerdata");
             if (levelFile && levelFileCount < kMaxLevelFiles) {
                 if (levelFileCount) levelFiles << "\n";
-                levelFiles << entry.path;
+                levelFiles << entry.path << " | size=" << entry.data.size << " | header=";
+                tod::assets::ArchiveIssue levelIssue{};
+                auto levelSource = loaded.value->openEntry(entry.path, levelIssue);
+                appendHexBytes(levelFiles, levelSource.get(), 0, 32);
                 ++levelFileCount;
             }
         }
