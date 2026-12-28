@@ -63,6 +63,7 @@ bool EglSession::attach(ANativeWindow* window) noexcept {
     }
     if (!eglBindAPI(EGL_OPENGL_ES_API)) {
         logError("eglBindAPI");
+        reset();
         return false;
     }
 
@@ -82,21 +83,25 @@ bool EglSession::attach(ANativeWindow* window) noexcept {
     EGLint count = 0;
     if (!eglChooseConfig(display_, configAttributes, &config, 1, &count)) {
         logError("eglChooseConfig");
+        reset();
         return false;
     }
     if (count == 0) {
         __android_log_print(ANDROID_LOG_ERROR, kTag, "No EGL window config for GLES 3.0");
+        reset();
         return false;
     }
 
     EGLint nativeFormat = 0;
     if (!eglGetConfigAttrib(display_, config, EGL_NATIVE_VISUAL_ID, &nativeFormat)) {
         logError("eglGetConfigAttrib(EGL_NATIVE_VISUAL_ID)");
+        reset();
         return false;
     }
     const int result = ANativeWindow_setBuffersGeometry(window, 0, 0, nativeFormat);
     if (result != 0) {
         __android_log_print(ANDROID_LOG_ERROR, kTag, "ANativeWindow_setBuffersGeometry: %d", result);
+        reset();
         return false;
     }
 
@@ -104,17 +109,20 @@ bool EglSession::attach(ANativeWindow* window) noexcept {
     context_ = eglCreateContext(display_, config, EGL_NO_CONTEXT, contextAttributes);
     if (context_ == EGL_NO_CONTEXT) {
         logError("eglCreateContext");
+        reset();
         return false;
     }
 
     surface_ = eglCreateWindowSurface(display_, config, window, nullptr);
     if (surface_ == EGL_NO_SURFACE) {
         logError("eglCreateWindowSurface");
+        reset();
         return false;
     }
 
     if (!eglMakeCurrent(display_, surface_, surface_, context_)) {
         logError("eglMakeCurrent");
+        reset();
         return false;
     }
     current_ = true;
