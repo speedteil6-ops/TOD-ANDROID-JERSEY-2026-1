@@ -517,19 +517,19 @@ public final class MainActivity extends Activity
         final File directory = new File(getFilesDir(), "game-data");
         ioExecutor.execute(() -> {
             StringBuilder report = new StringBuilder();
-            report.append("TOD ANIMATION DIAGNOSTIC — SHORT REPORT\\n")
-                    .append("Date: ").append(date).append("\\n")
+            report.append("TOD ANIMATION DIAGNOSTIC — SHORT REPORT\n")
+                    .append("Date: ").append(date).append("\n")
                     .append("Device: ").append(Build.MANUFACTURER).append(" ")
                     .append(Build.MODEL).append(" / Android ")
-                    .append(Build.VERSION.RELEASE).append("\\n")
-                    .append("Renderer: ").append(rendererSnapshot).append("\\n")
-                    .append("Ram preview: ").append(ramPreviewEnabled).append("\\n")
+                    .append(Build.VERSION.RELEASE).append("\n")
+                    .append("Renderer: ").append(rendererSnapshot).append("\n")
+                    .append("Ram preview: ").append(ramPreviewEnabled).append("\n")
                     .append("Original animation requested: ")
-                    .append(originalAnimationEnabled).append("\\n")
-                    .append("User paused: ").append(userPaused).append("\\n")
+                    .append(originalAnimationEnabled).append("\n")
+                    .append("User paused: ").append(userPaused).append("\n")
                     .append("blocks.naz present: ")
-                    .append(new File(directory, "blocks.naz").isFile()).append("\\n")
-                    .append("\\n[ANIMATION-RELATED LOG LINES ONLY]\\n");
+                    .append(new File(directory, "blocks.naz").isFile()).append("\n")
+                    .append("\n[ANIMATION-RELATED LOG LINES ONLY]\n");
             File logFile = new File(directory, "tod-diagnostics.log");
             int matched = 0;
             if (logFile.isFile()) {
@@ -552,21 +552,21 @@ public final class MainActivity extends Activity
                         }
                         if (!relevant) continue;
                         if (line.length() > 500) line = line.substring(0, 500) + " [TRUNCATED]";
-                        report.append(line).append('\\n');
+                        report.append(line).append('\n');
                         if (++matched >= 120) {
-                            report.append("[STOPPED AFTER 120 MATCHING LINES]\\n");
+                            report.append("[STOPPED AFTER 120 MATCHING LINES]\n");
                             break;
                         }
                     }
                 } catch (Exception error) {
-                    report.append("LOG READ FAILED: ").append(error.getMessage()).append('\\n');
+                    report.append("LOG READ FAILED: ").append(error.getMessage()).append('\n');
                 }
             } else {
-                report.append("tod-diagnostics.log not found.\\n");
+                report.append("tod-diagnostics.log not found.\n");
             }
             if (matched == 0) {
-                report.append("No animation-related lines found in the log.\\n")
-                        .append("This is useful too: it means the current build is not persisting animation diagnostics.\\n");
+                report.append("No animation-related lines found in the log.\n")
+                        .append("This is useful too: it means the current build is not persisting animation diagnostics.\n");
             }
             final String completeReport = report.toString();
             runOnUiThread(() -> {
