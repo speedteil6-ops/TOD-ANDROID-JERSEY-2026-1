@@ -462,8 +462,12 @@ public final class MainActivity extends Activity
             SurfaceHolder holder, int format, int width, int height) {
         surfaceWidth = width;
         surfaceHeight = height;
+
+        // Surface callbacks may arrive before the renderer is created, or
+        // while the Surface object is not yet valid. Retry attachment here
+        // instead of only sending a resize to a renderer with no window.
         if (nativeHandle != 0) {
-            nativeResize(nativeHandle, width, height);
+            attachSurface();
         }
     }
 
