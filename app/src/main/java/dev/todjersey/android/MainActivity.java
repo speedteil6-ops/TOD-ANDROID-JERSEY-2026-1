@@ -163,62 +163,6 @@ public final class MainActivity extends Activity
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(false);
-        scroll.setSmoothScrollingEnabled(true);
-        scroll.setVerticalScrollBarEnabled(true);
-        scroll.setScrollbarFadingEnabled(false);
-        scroll.setNestedScrollingEnabled(false);
-        scroll.setFocusable(true);
-        scroll.setClickable(true);
-        scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
-        scroll.setDescendantFocusability(
-                android.view.ViewGroup.FOCUS_BEFORE_DESCENDANTS);
-
-        status = new TextView(this);
-        status.setTextColor(0xffffffff);
-        status.setTextSize(12);
-        // Let the parent ScrollView own vertical swipe gestures.
-        // Selectable TextViews consume drags and prevent the diagnostics
-        // panel from scrolling on some Android builds.
-        status.setTextIsSelectable(false);
-        status.setLongClickable(false);
-        status.setClickable(false);
-        status.setText(nativeLoaded
-                ? "Native library loaded. Import blocks.naz."
-                : "Native library loading failed.");
-        status.setPadding(4, 8, 4, 32);
-        status.setFocusable(false);
-
-        // Handle vertical swipes directly on the report text. This avoids
-        // device-specific touch interception issues in nested Android views.
-        final float[] lastTouchY = new float[] { 0.0f };
-        status.setOnTouchListener((view, event) -> {
-            switch (event.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    lastTouchY[0] = event.getY();
-                    return true;
-                case MotionEvent.ACTION_MOVE:
-                    float currentY = event.getY();
-                    float deltaY = lastTouchY[0] - currentY;
-                    scroll.scrollBy(0, Math.round(deltaY));
-                    lastTouchY[0] = currentY;
-                    return true;
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL:
-                    return true;
-                default:
-                    return true;
-            }
-        });
-
-        scroll.addView(status, new ScrollView.LayoutParams(
-                ScrollView.LayoutParams.MATCH_PARENT,
-                ScrollView.LayoutParams.WRAP_CONTENT));
-
-        diagnosticsPanel.addView(scroll, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
-
         FrameLayout.LayoutParams diagnosticsParams =
                 new FrameLayout.LayoutParams(
                         FrameLayout.LayoutParams.MATCH_PARENT,
@@ -226,7 +170,23 @@ public final class MainActivity extends Activity
                         Gravity.TOP);
         diagnosticsParams.topMargin = dp(58);
         diagnosticsParams.bottomMargin = dp(8);
-        root.addView(diagnosticsPanel, diagnosticsParams);
+
+        // One parent ScrollView owns the entire diagnostics panel.
+        // This lets users swipe anywhere in the panel, not only on report text.
+        ScrollView diagnosticsScroll = new ScrollView(this);
+        diagnosticsScroll.setFillViewport(false);
+        diagnosticsScroll.setSmoothScrollingEnabled(true);
+        diagnosticsScroll.setVerticalScrollBarEnabled(true);
+        diagnosticsScroll.setScrollbarFadingEnabled(false);
+        diagnosticsScroll.setNestedScrollingEnabled(false);
+        diagnosticsScroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        diagnosticsScroll.setClipToPadding(false);
+        diagnosticsScroll.addView(diagnosticsPanel,
+                new ScrollView.LayoutParams(
+                        ScrollView.LayoutParams.MATCH_PARENT,
+                        ScrollView.LayoutParams.WRAP_CONTENT));
+
+        root.addView(diagnosticsScroll, diagnosticsParams);
 
         setContentView(root);
 
