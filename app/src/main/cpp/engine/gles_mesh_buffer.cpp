@@ -8,6 +8,23 @@
 namespace tod {
 namespace {
 
+void clearPendingGlErrors() noexcept {
+    // A lost GLES context may keep reporting GL_CONTEXT_LOST. Never spin forever.
+    for (unsigned int i = 0; i < 16; ++i) {
+        if (glGetError() == GL_NO_ERROR) break;
+    }
+}
+
+GLenum consumeGlErrors() noexcept {
+    GLenum firstError = GL_NO_ERROR;
+    for (unsigned int i = 0; i < 16; ++i) {
+        const GLenum error = consumeGlErrors();
+        if (error == GL_NO_ERROR) break;
+        if (firstError == GL_NO_ERROR) firstError = error;
+    }
+    return firstError;
+}
+
 bool fitsGlSize(std::size_t count, std::size_t elementSize) noexcept {
     if (elementSize != 0 &&
         count > static_cast<std::size_t>(
@@ -112,7 +129,7 @@ bool GlesMeshBuffer::uploadDynamic(
     GLuint vertexBuffer = 0;
     GLuint indexBuffer = 0;
 
-    while (glGetError() != GL_NO_ERROR) {}
+    clearPendingGlErrors();
 
     glGenVertexArrays(1, &vao);
     glGenBuffers(1, &vertexBuffer);
@@ -186,14 +203,14 @@ bool GlesMeshBuffer::updateVertices(
         return false;
     }
 
-    while (glGetError() != GL_NO_ERROR) {}
+    clearPendingGlErrors();
     glBindBuffer(GL_ARRAY_BUFFER, vertexBuffer_);
     glBufferSubData(
         GL_ARRAY_BUFFER, 0,
         static_cast<GLsizeiptr>(vertexCount * sizeof(Vertex)),
         vertexData);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
-    return glGetError() == GL_NO_ERROR;
+    return consumeGlErrors() == GL_NO_ERROR;
 }
 
 void GlesMeshBuffer::draw() const noexcept {
