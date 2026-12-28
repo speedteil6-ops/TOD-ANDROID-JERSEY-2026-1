@@ -6,8 +6,11 @@ buffer, optional 16-bit index buffer, and VAO. It supports the primitive types
 currently represented by `ModelPrimitive`.
 
 The class deliberately does not own shaders, materials, textures, transforms,
-or animation. Those are separate integration tasks; this component is not a
-replacement for the Kapow renderer and is not yet wired into the preview engine.
+or animation. It is now used by the existing animated model-preview renderer for
+mesh upload, dynamic CPU-skinned vertex updates, and draw submission. This is an
+integration milestone, not a replacement for the Kapow renderer: the preview
+shader, preview camera, and preview-only scene flow still need to be replaced
+with the actual Kapow/GLES rendering architecture.
 
 GPU lifetime is explicit:
 - call `release()` on the RenderThread while its EGL context is current;
