@@ -26,6 +26,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.ArrayList;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -51,6 +52,7 @@ public final class MainActivity extends Activity
     private Button engineReportButton;
     private Button ramButton;
     private Button animationButton;
+    private Button movieSearchButton;
     private LinearLayout diagnosticsPanel;
 
     private long nativeHandle = 0;
@@ -109,6 +111,7 @@ public final class MainActivity extends Activity
     };
 
     private static native String nativeValidateNaz(String directory);
+    private static native String nativeExtractNazEntry(String directory, String entryPath, String outputPath);
     private static native String nativeValidateTextures(String directory);
     private static native String nativeValidateModels(String directory);
     private static native String nativeGetRendererStatus(long handle);
@@ -276,6 +279,15 @@ public final class MainActivity extends Activity
                 new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        movieSearchButton = new Button(this);
+        movieSearchButton.setText("Найти вступление в blocks.naz");
+        styleTopButton(movieSearchButton);
+        diagnosticsPanel.addView(movieSearchButton,
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT));
+        movieSearchButton.setOnClickListener(v -> searchAndExtractIntroBik());
 
         FrameLayout.LayoutParams diagnosticsParams =
                 new FrameLayout.LayoutParams(
@@ -924,6 +936,111 @@ public final class MainActivity extends Activity
                 } else {
                     showDiagnosticsOnError();
                 }
+            });
+        });
+    }
+
+
+    private void searchAndExtractIntroBik() {
+        if (!nativeLoaded) {
+            status.setText("Native library is not loaded.");
+            return;
+        }
+        movieSearchButton.setEnabled(false);
+        status.setText("Поиск оригинального вступления внутри blocks.naz...");
+        ioExecutor.execute(() -> {
+            String report;
+            try {
+                File directory = new File(getFilesDir(), "game-data");
+                String catalog = nativeValidateNaz(directory.getAbsolutePath());
+                ArrayList<String> candidates = new ArrayList<>();
+                ArrayList<String> labels = new ArrayList<>();
+                for (String line : catalog.split("\\r?\\n")) {
+                    if (!line.startsWith("NAZ FILE | ")) continue;
+                    String item = line.substring("NAZ FILE | ".length());
+                    int sizeAt = item.lastIndexOf(" | size=");
+                    if (sizeAt < 0) continue;
+                    String path = item.substring(0, sizeAt).trim();
+                    String lower = path.toLowerCase(Locale.US);
+                    if (lower.endsWith("/intro_vignette_pc_lores.bik")
+                            || lower.equals("intro_vignette_pc_lores.bik")) {
+                        candidates.add(path);
+                        labels.add(path + item.substring(sizeAt));
+                    }
+                }
+                if (candidates.isEmpty()) {
+                    int bikCount = 0;
+                    StringBuilder found = new StringBuilder();
+                    for (String line : catalog.split("\\r?\\n")) {
+                        if (line.startsWith("NAZ FILE | ")
+                                && line.toLowerCase(Locale.US).contains(".bik")) {
+                            if (bikCount++ < 12) found.append("\\n").append(line);
+                        }
+                    }
+                    report = "Оригинальное вступление intro_vignette_pc_lores.bik "
+                            + "не найдено среди отдельных файлов blocks.naz."
+                            + (bikCount > 0 ? "\\nДругие BIK-кандидаты (" + bikCount + "):"
+                                    + found : "\\nОтдельных BIK-файлов в NAZ не обнаружено.")
+                            + "\\nЭто не исключает ролик, встроенный как payload MAIN-ресурса.";
+                    final String message = report;
+                    runOnUiThread(() -> {
+                        movieSearchButton.setEnabled(true);
+                        status.setText(message);
+                        showDiagnosticsOnError();
+                    });
+                    return;
+                }
+                final String[] paths = candidates.toArray(new String[0]);
+                final String[] names = labels.toArray(new String[0]);
+                runOnUiThread(() -> {
+                    movieSearchButton.setEnabled(true);
+                    new AlertDialog.Builder(this)
+                            .setTitle("Найдено оригинальное вступление")
+                            .setItems(names, (dialog, which) -> extractIntroBik(paths[which]))
+                            .setNegativeButton("Отмена", null)
+                            .show();
+                    status.setText("Найдено совпадений: " + paths.length
+                            + ". Выбери оригинальный файл для извлечения.");
+                    showDiagnosticsOnError();
+                });
+            } catch (Exception error) {
+                final String message = "Поиск BIK не выполнен: " + error.getMessage();
+                runOnUiThread(() -> {
+                    movieSearchButton.setEnabled(true);
+                    status.setText(message);
+                    showDiagnosticsOnError();
+                });
+            }
+        });
+    }
+
+    private void extractIntroBik(String entryPath) {
+        movieSearchButton.setEnabled(false);
+        status.setText("Извлечение оригинального вступления из blocks.naz...");
+        ioExecutor.execute(() -> {
+            String message;
+            File directory = new File(getFilesDir(), "game-data");
+            File cutsceneDirectory = new File(directory, "cutscene");
+            File output = new File(cutsceneDirectory, "intro_vignette_pc_lores.bik");
+            try {
+                if (!cutsceneDirectory.isDirectory() && !cutsceneDirectory.mkdirs()) {
+                    throw new Exception("Cannot create cutscene directory");
+                }
+                String result = nativeExtractNazEntry(
+                        directory.getAbsolutePath(), entryPath, output.getAbsolutePath());
+                if (result == null || !result.startsWith("BIK extracted successfully:")) {
+                    throw new Exception(result == null ? "Native extractor returned no result" : result);
+                }
+                message = result + "\\nSaved as game-data/cutscene/intro_vignette_pc_lores.bik"
+                        + "\\nThe next renderer start can attempt playback; device playback is not yet verified.";
+            } catch (Exception error) {
+                message = "Извлечение BIK не выполнено: " + error.getMessage();
+            }
+            final String finalMessage = message;
+            runOnUiThread(() -> {
+                movieSearchButton.setEnabled(true);
+                status.setText(finalMessage);
+                showDiagnosticsOnError();
             });
         });
     }
