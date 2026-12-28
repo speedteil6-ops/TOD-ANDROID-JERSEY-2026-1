@@ -2257,8 +2257,7 @@ private:
         }
     }
 
-    static constexpr const char* kVertexShader_ = R"(
-#version 300 es
+    static constexpr const char* kVertexShader_ = R"(#version 300 es
 precision highp float;
 out vec2 vUv;
 void main() {
@@ -2271,8 +2270,7 @@ void main() {
 }
 )";
 
-    static constexpr const char* kFragmentShader_ = R"(
-#version 300 es
+    static constexpr const char* kFragmentShader_ = R"(#version 300 es
 precision highp float;
 in vec2 vUv;
 uniform float uTime;
