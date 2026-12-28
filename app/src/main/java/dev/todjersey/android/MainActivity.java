@@ -287,6 +287,25 @@ public final class MainActivity extends Activity
                 + "\n\nAPPLICATION STATUS:\n"
                 + status.getText() + "\n\n";
 
+        // Snapshot the log before Android's document picker pauses the Activity.
+        File logFile = new File(
+                new File(getFilesDir(), "game-data"), "tod-diagnostics.log");
+        pendingReport += "NATIVE DIAGNOSTICS LOG (snapshot before export):\n";
+        if (logFile.isFile()) {
+            try (FileInputStream input = new FileInputStream(logFile)) {
+                byte[] buffer = new byte[8192];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    pendingReport += new String(buffer, 0, count, "UTF-8");
+                }
+            } catch (Exception error) {
+                pendingReport += "Could not read native log: "
+                        + error.getMessage() + "\n";
+            }
+        } else {
+            pendingReport += "Native log not found.\n";
+        }
+
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("text/plain");
@@ -306,34 +325,12 @@ public final class MainActivity extends Activity
                 String report = pendingReport;
 
                 ioExecutor.execute(() -> {
-                    File logFile = new File(
-                            new File(getFilesDir(), "game-data"),
-                            "tod-diagnostics.log");
                     try (OutputStream output =
                                  getContentResolver().openOutputStream(uri)) {
                         if (output == null) {
                             throw new Exception("Cannot open output file");
                         }
                         output.write(report.getBytes("UTF-8"));
-
-                        if (logFile.isFile()) {
-                            output.write(
-                                    "\nNATIVE DIAGNOSTICS LOG:\n".getBytes("UTF-8"));
-                            try (InputStream input =
-                                         new FileInputStream(logFile)) {
-                                byte[] buffer = new byte[8192];
-                                int count;
-                                while ((count = input.read(buffer)) != -1) {
-                                    output.write(buffer, 0, count);
-                                }
-                            }
-                        } else {
-                            output.write(
-                                    "\nNative log file not found at:\n"
-                                            .getBytes("UTF-8"));
-                            output.write(
-                                    logFile.getAbsolutePath().getBytes("UTF-8"));
-                        }
                         output.flush();
                         runOnUiThread(() ->
                                 status.append("\nDiagnostics exported successfully."));
