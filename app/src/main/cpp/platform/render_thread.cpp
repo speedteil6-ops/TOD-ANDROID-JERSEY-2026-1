@@ -337,12 +337,24 @@ void RenderThread::run() noexcept {
 
             setStatus("GRAPHICS_INITIALIZING");
 
-            if (!engine_->createGraphics()) {
-                const char* reason = engine_->graphicsError();
-
-                setStatus(
-                    reason ? reason : "GRAPHICS_CREATE_FAILED");
-
+            try {
+                if (!engine_->createGraphics()) {
+                    const char* reason = engine_->graphicsError();
+                    setStatus(reason ? reason : "GRAPHICS_CREATE_FAILED");
+                    releaseGraphics();
+                    wake = Clock::now() + kRetryDelay;
+                    continue;
+                }
+            } catch (const std::exception& error) {
+                const std::string message =
+                    std::string("GRAPHICS_CREATE_EXCEPTION: ") + error.what();
+                __android_log_print(ANDROID_LOG_ERROR, kTag, "%s", message.c_str());
+                setStatus(message.c_str());
+                releaseGraphics();
+                wake = Clock::now() + kRetryDelay;
+                continue;
+            } catch (...) {
+                setStatus("GRAPHICS_CREATE_EXCEPTION: unknown exception");
                 releaseGraphics();
                 wake = Clock::now() + kRetryDelay;
                 continue;
@@ -371,7 +383,22 @@ void RenderThread::run() noexcept {
             if (width != renderWidth ||
                 height != renderHeight) {
 
-                engine_->resize(width, height);
+                try {
+                    engine_->resize(width, height);
+                } catch (const std::exception& error) {
+                    const std::string message =
+                        std::string("RESIZE_EXCEPTION: ") + error.what();
+                    __android_log_print(ANDROID_LOG_ERROR, kTag, "%s", message.c_str());
+                    setStatus(message.c_str());
+                    releaseGraphics();
+                    wake = Clock::now() + kRetryDelay;
+                    continue;
+                } catch (...) {
+                    setStatus("RESIZE_EXCEPTION: unknown exception");
+                    releaseGraphics();
+                    wake = Clock::now() + kRetryDelay;
+                    continue;
+                }
 
                 renderWidth = width;
                 renderHeight = height;
@@ -391,7 +418,22 @@ void RenderThread::run() noexcept {
 
         engine_->setProceduralAnimation(
             proceduralAnimation_.load(std::memory_order_relaxed));
-        engine_->render({delta, activeTime});
+        try {
+            engine_->render({delta, activeTime});
+        } catch (const std::exception& error) {
+            const std::string message =
+                std::string("RENDER_EXCEPTION: ") + error.what();
+            __android_log_print(ANDROID_LOG_ERROR, kTag, "%s", message.c_str());
+            setStatus(message.c_str());
+            releaseGraphics();
+            wake = Clock::now() + kRetryDelay;
+            continue;
+        } catch (...) {
+            setStatus("RENDER_EXCEPTION: unknown exception");
+            releaseGraphics();
+            wake = Clock::now() + kRetryDelay;
+            continue;
+        }
 
         if (!egl.swap()) {
             setStatus("EGL_SWAP_FAILED");
