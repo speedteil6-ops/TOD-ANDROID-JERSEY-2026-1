@@ -3,6 +3,7 @@ add_library(tod_archive_core STATIC
     main_reader.cpp
     resource_pipeline.cpp
     model_reader.cpp
+    animation_reader.cpp
     dxt1_decoder.cpp
     texture_asset_decoder.cpp
     naz_reader.cpp
