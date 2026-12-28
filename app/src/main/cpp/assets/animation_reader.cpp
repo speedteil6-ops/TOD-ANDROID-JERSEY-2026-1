@@ -72,10 +72,12 @@ bool resolveRelative(
     }
 // Match Kapow's RelOffs rule: only aligned values 0..3 are null.
 // Negative signed offsets are valid relative pointers and must be resolved.
-if ((static_cast<std::uint32_t>(relative) & ~std::uint32_t{3}) == 0U) {
-    target = 0;
-    return true;
-}
+const auto raw = static_cast<std::uint32_t>(relative);
+    if (raw == 0U || raw == 0x80000000U
+        || (raw & ~std::uint32_t{3}) == 0U) {
+        target = 0;
+        return true;
+    }
  
     
     std::uint64_t absolute = 0;
@@ -184,11 +186,13 @@ bool readRotationKey(
         std::memcpy(&q[i], &raw[i], sizeof(q[i]));
     }
 
-    // Kapow quaternion order is W, X, Y, Z.
-    value.x = -static_cast<float>(q[1]) / 32767.0F;
-    value.y =  static_cast<float>(q[2]) / 32767.0F;
-    value.z =  static_cast<float>(q[3]) / 32767.0F;
-    value.w = -static_cast<float>(q[0]) / 32767.0F;
+    // The file stores W, X, Y, Z. Keep the decoded quaternion in file
+    // convention; the renderer applies the engine's required conjugation
+    // consistently to both bind-pose and animation rotations.
+    value.x = static_cast<float>(q[1]) / 32767.0F;
+    value.y = static_cast<float>(q[2]) / 32767.0F;
+    value.z = static_cast<float>(q[3]) / 32767.0F;
+    value.w = static_cast<float>(q[0]) / 32767.0F;
 
     const float lengthSquared =
         value.x * value.x + value.y * value.y
@@ -234,12 +238,9 @@ bool AnimationReader::read(
             result.name.assign(resourceName.data(), resourceName.size());
         }
 
-        if (!reader.readF32LE(0x20, result.frameRate)
-            || !std::isfinite(result.frameRate)
-            || result.frameRate <= 0.0F) {
-            issue = {"Invalid animation frame rate", 0x20};
-            return false;
-        }
+        // Kapow character clips are evaluated at a fixed 30 frames/second.
+        // 0x20 is not a reliable per-clip FPS field in the compiled records.
+        result.frameRate = 30.0F;
 
         if (!reader.readU32LE(0x28, result.frameCount)
             || result.frameCount == 0
@@ -346,7 +347,6 @@ bool AnimationReader::read(
                         return false;
                     }
 
-                    key.value.x = -key.value.x;
                     track.positions.push_back(key);
                 }
             }
