@@ -739,6 +739,68 @@ void bindMeshTexturesByAssetReference(
         bound, model.meshes.size(), ambiguous);
 }
 
+void appendWorldResourceInventory(
+    const assets::GameData& data,
+    const assets::NazArchive& archive,
+    std::string& report) {
+    constexpr std::array<const char*, 11> typeNames{
+        "texture", "font", "text", "model", "fragment", "movie",
+        "cutscene", "sound", "streamedSoundInfo", "animation", "meshColor"
+    };
+    std::array<std::size_t, 11> counts{};
+    std::vector<std::string> fragmentResources;
+    std::size_t mainFiles = 0;
+    std::size_t descriptorCount = 0;
+
+    for (const auto& entry : archive.entries()) {
+        const std::string path = lowerText(entry.path);
+        if (path.size() < 5
+            || path.compare(path.size() - 5, 5, ".main") != 0) {
+            continue;
+        }
+
+        ++mainFiles;
+        auto main = data.loadMain(archive, entry.path);
+        if (!main.value) continue;
+
+        assets::ArchiveIssue issue{};
+        auto descriptors = main.value->indexPcDescriptors(issue);
+        if (!descriptors) continue;
+
+        descriptorCount += descriptors->size();
+        for (const auto& asset : *descriptors) {
+            const auto type = static_cast<std::size_t>(asset.type);
+            if (type < counts.size()) ++counts[type];
+
+            // In the original engine, FragmentAsset handles both .fragment
+            // and .scene resources. Keep their exact names for format research.
+            if (asset.type == assets::MainAssetType::fragment
+                && fragmentResources.size() < 64) {
+                fragmentResources.push_back(asset.name);
+            }
+        }
+    }
+
+    std::ostringstream inventory;
+    inventory << "\nWORLD RESOURCE INVENTORY"
+              << "\nMAIN files scanned: " << mainFiles
+              << "\nDescriptors indexed: " << descriptorCount
+              << "\nResource types:";
+    for (std::size_t i = 0; i < counts.size(); ++i) {
+        if (counts[i] == 0) continue;
+        inventory << "\n  " << typeNames[i] << ": " << counts[i];
+    }
+    inventory << "\nFragment/scene resources: " << counts[
+        static_cast<std::size_t>(assets::MainAssetType::fragment)];
+    for (const auto& name : fragmentResources) {
+        inventory << "\n  " << name;
+    }
+    if (fragmentResources.size() == 64) {
+        inventory << "\n  ... list limited to first 64 entries";
+    }
+    report += inventory.str();
+}
+
 bool loadFirstModel(
     const assets::GameData& data,
     assets::ModelResource& output,
@@ -825,6 +887,8 @@ bool loadFirstModel(
 
                 const bool hasAnimation = loadSharedAnimation(
                     data, *archive.value, output, animation, animationDiagnostics);
+                appendWorldResourceInventory(
+                    data, *archive.value, animationDiagnostics);
                 __android_log_print(
                     ANDROID_LOG_INFO, kTag,
                     "Loaded model %s: pivots=%zu meshes=%zu textures=%zu",
