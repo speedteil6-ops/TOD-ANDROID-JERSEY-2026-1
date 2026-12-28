@@ -118,7 +118,7 @@ MemorySource makeModel(std::uint16_t stride = 32, bool skinned = true) {
     putU16(b, kVertexBuffer + 0x14, stride);
 
     putI32(b, kIndexBuffer + 0x00, 3);
-    putI32(b, kIndexBuffer + 0x08, 1); // D3DPT_TRIANGLELIST
+    putI32(b, kIndexBuffer + 0x08, 4); // D3DPT_TRIANGLELIST
     putRelative(b, kIndexBuffer + 0x0C, kIndexData);
     putU16(b, kIndexData + 0, 0);
     putU16(b, kIndexData + 2, 1);
