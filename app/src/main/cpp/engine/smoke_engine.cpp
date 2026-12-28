@@ -107,6 +107,37 @@ Quat conjugate(Quat q) noexcept {
     return {-q.x, -q.y, -q.z, q.w};
 }
 
+Quat axisAngle(Vec3 axis, float radians) noexcept {
+    axis = normalize(axis);
+    const float half = radians * 0.5F;
+    const float sine = std::sin(half);
+    return normalize({axis.x * sine, axis.y * sine,
+                      axis.z * sine, std::cos(half)});
+}
+
+enum class ProceduralJoint { none, arm, forearm, hand, leg, head, torso };
+
+ProceduralJoint proceduralJointForName(const std::string& rawName) {
+    const std::string name = lowerText(rawName);
+    if (name.find("forearm") != std::string::npos) return ProceduralJoint::forearm;
+    if (name.find("upperarm") != std::string::npos ||
+        name.find("shoulder") != std::string::npos ||
+        name.find("arm") != std::string::npos) return ProceduralJoint::arm;
+    if (name.find("hand") != std::string::npos ||
+        name.find("wrist") != std::string::npos) return ProceduralJoint::hand;
+    if (name.find("thigh") != std::string::npos ||
+        name.find("calf") != std::string::npos ||
+        name.find("shin") != std::string::npos ||
+        name.find("leg") != std::string::npos ||
+        name.find("foot") != std::string::npos) return ProceduralJoint::leg;
+    if (name.find("head") != std::string::npos ||
+        name.find("neck") != std::string::npos) return ProceduralJoint::head;
+    if (name.find("spine") != std::string::npos ||
+        name.find("torso") != std::string::npos ||
+        name.find("chest") != std::string::npos) return ProceduralJoint::torso;
+    return ProceduralJoint::none;
+}
+
 struct Transform {
     Quat rotation;
     Vec3 position;
@@ -966,6 +997,10 @@ public:
           modelCenter_(modelCenter),
           modelScale_(modelScale),
           animationDiagnostics_(std::move(animationDiagnostics)) {
+        for (const auto& pivot : pivots_) {
+            if (proceduralJointForName(pivot.name) != ProceduralJoint::none)
+                ++proceduralBoneCount_;
+        }
         if (!buildBindPose(pivots_, bindLocal_, bindWorld_)) {
             bindPoseValid_ = false;
         }
@@ -983,6 +1018,10 @@ public:
                 }
             }
         }
+    }
+
+    void setProceduralAnimation(bool enabled) noexcept override {
+        proceduralAnimationEnabled_ = enabled;
     }
 
     const char* graphicsError() const noexcept override {
@@ -1313,6 +1352,9 @@ public:
                << "\nSkinned meshes: " << std::count_if(
                     meshes_.begin(), meshes_.end(),
                     [](const CpuMesh& mesh) { return mesh.skinned; })
+               << "\nProcedural animation targets: " << proceduralBoneCount_
+               << "\nProcedural animation: "
+               << (proceduralAnimationEnabled_ ? "ON" : "OFF")
                << "\n" << (animationDiagnostics_.empty()
                     ? "No compatible animation clip loaded"
                     : animationDiagnostics_);
@@ -1463,6 +1505,54 @@ private:
                      {b.x, b.y, b.z, b.w}, alpha);
     }
 
+    void applyProceduralPose(double elapsedSeconds) {
+        if (proceduralBoneCount_ == 0) return;
+        const float phaseTime = static_cast<float>(elapsedSeconds);
+        constexpr float pi = 3.14159265358979323846F;
+        for (std::size_t i = 0; i < pivots_.size(); ++i) {
+            const std::string name = lowerText(pivots_[i].name);
+            const ProceduralJoint joint = proceduralJointForName(name);
+            if (joint == ProceduralJoint::none) continue;
+
+            float sidePhase = (i & 1U) ? pi : 0.0F;
+            if (name.find("left") != std::string::npos ||
+                name.find("_l") != std::string::npos ||
+                name.find(" l ") != std::string::npos) sidePhase = 0.0F;
+            else if (name.find("right") != std::string::npos ||
+                     name.find("_r") != std::string::npos ||
+                     name.find(" r ") != std::string::npos) sidePhase = pi;
+
+            Vec3 axis{0.0F, 0.0F, 1.0F};
+            float angle = 0.0F;
+            switch (joint) {
+                case ProceduralJoint::arm:
+                    angle = std::sin(phaseTime * 2.2F + sidePhase) * 0.34F;
+                    break;
+                case ProceduralJoint::forearm:
+                    angle = std::sin(phaseTime * 2.2F + sidePhase + 0.65F) * 0.16F;
+                    break;
+                case ProceduralJoint::hand:
+                    angle = std::sin(phaseTime * 2.2F + sidePhase + 1.0F) * 0.07F;
+                    break;
+                case ProceduralJoint::leg:
+                    axis = {1.0F, 0.0F, 0.0F};
+                    angle = std::sin(phaseTime * 2.2F + sidePhase + pi) * 0.28F;
+                    break;
+                case ProceduralJoint::head:
+                    axis = {0.0F, 1.0F, 0.0F};
+                    angle = std::sin(phaseTime * 1.1F) * 0.055F;
+                    break;
+                case ProceduralJoint::torso:
+                    angle = std::sin(phaseTime * 2.2F) * 0.035F;
+                    break;
+                case ProceduralJoint::none:
+                    break;
+            }
+            localPoseScratch_[i].rotation = multiply(
+                bindLocal_[i].rotation, axisAngle(axis, angle));
+        }
+    }
+
     bool buildPose(double elapsedSeconds) {
         if (!bindPoseValid_ || bindLocal_.size() != pivots_.size()
             || bindWorld_.size() != pivots_.size()) {
@@ -1497,6 +1587,11 @@ private:
                         normalize(conjugate(raw));
                 }
             }
+        }
+
+        // Procedural fallback is used only when no original game clip loaded.
+        if (proceduralAnimationEnabled_ && animation_.frameCount == 0) {
+            applyProceduralPose(elapsedSeconds);
         }
 
         if (!buildWorldTransforms(
@@ -1652,6 +1747,8 @@ private:
     Vec3 modelCenter_{};
     float modelScale_ = 1.0F;
     std::size_t mappedBoneCount_ = 0;
+    std::size_t proceduralBoneCount_ = 0;
+    bool proceduralAnimationEnabled_ = false;
     bool bindPoseValid_ = true;
     std::string animationDiagnostics_;
     std::string diagnostics_;
