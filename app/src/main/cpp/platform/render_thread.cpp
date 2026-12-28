@@ -472,6 +472,8 @@ void RenderThread::run() noexcept {
             continue;
         }
 
+        engine_->onFramePresented();
+
         const char* diagnostic = engine_->diagnostics();
 setStatus(
     diagnostic && diagnostic[0]
