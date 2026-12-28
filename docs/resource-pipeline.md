@@ -23,6 +23,10 @@ payload formats are decoded. No texture, model, animation, font, sound, movie,
 fragment or cutscene decoder is registered yet. Exact layouts must be derived
 from verified samples and cross-checked against independent format references.
 
+## Related cutscene research
+
+See [cutscene and character-stand research](cutscene-character-stand-research.md) for verified demo MAIN resource counts, the attractmode stream-info finding, format uncertainties, and the staged implementation/acceptance plan.
+
 ## Next implementation order
 
 1. Texture / `.kpwtex`: parse one known sample and validate dimensions, format,
