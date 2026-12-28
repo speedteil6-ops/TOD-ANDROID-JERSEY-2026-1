@@ -276,7 +276,7 @@ bool mapPrimitive(std::uint32_t topology, ModelPrimitive& primitive) noexcept {
 
 enum class SkinReadResult { rigid, skinned, invalid };
 
-bool tryReadSkin(const BinaryReader& reader, std::uint64_t meshBuffer,
+SkinReadResult tryReadSkin(const BinaryReader& reader, std::uint64_t meshBuffer,
                  std::uint32_t vertexCount, std::uint32_t pivotCount,
                  ModelMesh& mesh) {
     // The two skin streams are independent self-relative pointers in MeshBuffer:
