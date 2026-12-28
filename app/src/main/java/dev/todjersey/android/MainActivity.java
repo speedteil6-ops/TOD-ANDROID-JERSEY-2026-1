@@ -547,6 +547,16 @@ public final class MainActivity extends Activity
             runOnUiThread(() -> {
                 status.setText(message);
                 binkImportButton.setEnabled(true);
+                if (message.startsWith("Оригинальное видео импортировано")
+                        && nativeHandle != 0 && nativeLoaded) {
+                    ramPreviewEnabled = false;
+                    originalAnimationEnabled = false;
+                    ramButton.setText("Загрузить Рама");
+                    animationButton.setText("Анимация Рама");
+                    animationButton.setEnabled(false);
+                    nativeSetRamPreviewEnabled(nativeHandle, false);
+                    status.append("\\nЗапрошен запуск импортированной оригинальной кат-сцены.");
+                }
                 showDiagnosticsOnError();
             });
         });
