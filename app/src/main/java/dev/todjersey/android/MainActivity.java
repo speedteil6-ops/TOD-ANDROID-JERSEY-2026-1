@@ -777,7 +777,7 @@ public final class MainActivity extends Activity
     private void scanResourceCatalogInBackground(File directory) {
         if (!nativeLoaded || directory == null) return;
 
-        status.append("\\nПервый кадр запущен. Каталог ресурсов сканируется в фоне...");
+        status.append("\nПервый кадр запущен. Каталог ресурсов сканируется в фоне...");
         mainHandler.postDelayed(() -> ioExecutor.execute(() -> {
             String result;
             File temporary = new File(directory, "tod-resource-catalog.txt.part");
@@ -797,7 +797,7 @@ public final class MainActivity extends Activity
                 if (!temporary.renameTo(destination)) {
                     throw new Exception("Cannot finalize resource catalog");
                 }
-                int newline = catalog.indexOf('\\n');
+                int newline = catalog.indexOf('\n');
                 result = "Каталог ресурсов готов: "
                         + (newline > 0 ? catalog.substring(0, newline) : catalog)
                         + ". Отчёт включает типы MAIN, имена fragment/movie/cutscene и ограниченные образцы fragment.";
@@ -806,7 +806,7 @@ public final class MainActivity extends Activity
                 result = "Сканирование ресурсов не удалось: " + error.getMessage();
             }
             final String message = result;
-            runOnUiThread(() -> status.append("\\n" + message));
+            runOnUiThread(() -> status.append("\n" + message));
         }), 1500);
     }
 
