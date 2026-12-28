@@ -318,19 +318,26 @@ Java_dev_todjersey_android_MainActivity_nativeCreate(
     }
 }
 
-extern "C" JNIEXPORT void JNICALL
+extern "C" JNIEXPORT jboolean JNICALL
 Java_dev_todjersey_android_MainActivity_nativeSetSurface(
     JNIEnv* env, jclass, jlong handle, jobject surface) {
     const auto renderer = findRenderer(handle);
-    if (!renderer) return;
+    if (!renderer) return JNI_FALSE;
+
     tod::WindowRef window;
     if (surface) {
-        if (auto* raw = ANativeWindow_fromSurface(env, surface))
-            window = tod::WindowRef(raw, ANativeWindow_release);
-        else
-            __android_log_print(ANDROID_LOG_WARN, kTag, "Could not acquire surface window");
+        auto* raw = ANativeWindow_fromSurface(env, surface);
+        if (!raw) {
+            __android_log_print(
+                ANDROID_LOG_WARN, kTag,
+                "Could not acquire ANativeWindow from Surface");
+            return JNI_FALSE;
+        }
+        window = tod::WindowRef(raw, ANativeWindow_release);
     }
+
     renderer->setWindow(std::move(window));
+    return JNI_TRUE;
 }
 
 extern "C" JNIEXPORT void JNICALL
