@@ -120,3 +120,8 @@ alone. Once archive inventory is available, add a read-only vehicle asset
 catalogue first. Then implement vehicle assembly/configuration only if the
 asset structure demonstrates reusable chassis, body, turret or attachment
 parts. Keep the stable Ram preview build as a separate regression baseline.
+
+
+## Universal trailer coupling feature
+
+The requested gameplay feature—coupling a trailer to supported tractor trucks in free gameplay and starting cutscenes with a pre-coupled trailer—is specified in [vehicle towing system](vehicle-towing-system.md). The specification is intentionally separate from the asset catalogue: archive inspection must identify actual trailer meshes and hitch anchors before runtime physics is implemented.
