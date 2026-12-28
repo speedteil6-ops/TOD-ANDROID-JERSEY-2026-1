@@ -121,6 +121,10 @@ void RenderThread::setResumed(bool resumed) noexcept {
     }
 }
 
+void RenderThread::setProceduralAnimation(bool enabled) noexcept {
+    proceduralAnimation_.store(enabled, std::memory_order_relaxed);
+}
+
 void RenderThread::reloadResources() noexcept {
     std::lock_guard lock(mutex_);
 
@@ -368,6 +372,8 @@ void RenderThread::run() noexcept {
         previousFrame = frameStart;
         activeTime += delta;
 
+        engine_->setProceduralAnimation(
+            proceduralAnimation_.load(std::memory_order_relaxed));
         engine_->render({delta, activeTime});
 
         if (!egl.swap()) {
