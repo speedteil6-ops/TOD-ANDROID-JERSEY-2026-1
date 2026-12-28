@@ -32,6 +32,9 @@ public:
         (void)enabled;
     }
 
+    // Called only after a frame has been successfully presented.
+    virtual void onFramePresented() noexcept {}
+
     virtual void resize(int width, int height) noexcept = 0;
     virtual void render(FrameTime time) noexcept = 0;
     virtual void abandonGraphics() noexcept = 0;
