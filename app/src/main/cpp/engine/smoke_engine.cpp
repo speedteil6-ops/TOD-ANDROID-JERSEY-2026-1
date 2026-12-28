@@ -1411,6 +1411,60 @@ public:
         for (std::size_t i = 0;
              i < meshExtents_.size() && i < meshes_.size(); ++i) {
             const auto& extent = meshExtents_[i];
+            const auto& mesh = meshes_[i];
+            std::vector<bool> referenced(mesh.vertices.size(), mesh.indices.empty());
+            if (!mesh.indices.empty()) {
+                for (const auto index : mesh.indices) {
+                    if (index < referenced.size()) referenced[index] = true;
+                }
+            }
+            Vec3 usedMinimum{
+                std::numeric_limits<float>::max(),
+                std::numeric_limits<float>::max(),
+                std::numeric_limits<float>::max()
+            };
+            Vec3 usedMaximum{
+                -std::numeric_limits<float>::max(),
+                -std::numeric_limits<float>::max(),
+                -std::numeric_limits<float>::max()
+            };
+            std::size_t referencedCount = 0;
+            std::size_t weightedVertices = 0;
+            std::size_t usedJointCount = 0;
+            std::vector<bool> usedJoints(pivots_.size(), false);
+            for (std::size_t vertexIndex = 0;
+                 vertexIndex < mesh.vertices.size(); ++vertexIndex) {
+                if (!referenced[vertexIndex]) continue;
+                ++referencedCount;
+                const auto& position = mesh.vertices[vertexIndex].position;
+                usedMinimum.x = std::min(usedMinimum.x, position.x);
+                usedMinimum.y = std::min(usedMinimum.y, position.y);
+                usedMinimum.z = std::min(usedMinimum.z, position.z);
+                usedMaximum.x = std::max(usedMaximum.x, position.x);
+                usedMaximum.y = std::max(usedMaximum.y, position.y);
+                usedMaximum.z = std::max(usedMaximum.z, position.z);
+                if (mesh.skinned && vertexIndex < mesh.skin.size()) {
+                    const auto& weights = mesh.skin[vertexIndex];
+                    bool hasWeight = false;
+                    for (std::size_t influence = 0;
+                         influence < std::min<std::size_t>(
+                             weights.influenceCount, 4); ++influence) {
+                        if (weights.weights[influence] <= 1.0e-6F) continue;
+                        hasWeight = true;
+                        const auto joint = weights.joints[influence];
+                        if (joint < usedJoints.size()) usedJoints[joint] = true;
+                    }
+                    if (hasWeight) ++weightedVertices;
+                }
+            }
+            for (const bool used : usedJoints) {
+                if (used) ++usedJointCount;
+            }
+            const Vec3 referencedExtent = referencedCount > 0
+                ? sub(usedMaximum, usedMinimum) : Vec3{};
+            const auto pivotIndex = static_cast<std::size_t>(mesh.pivotIndex);
+            const std::string pivotName = pivotIndex < pivots_.size()
+                ? pivots_[pivotIndex].name : std::string("INVALID");
             report << "\nM" << i << " size XYZ: "
                    << extent.x << ", " << extent.y << ", " << extent.z
                    << " | normalized: "
@@ -1419,8 +1473,17 @@ public:
                    << (largestExtent > 0.0F ? extent.y / largestExtent : 0.0F)
                    << ", "
                    << (largestExtent > 0.0F ? extent.z / largestExtent : 0.0F)
-                   << " | vertices: " << meshes_[i].vertices.size()
-                   << " | " << (meshes_[i].skinned ? "SKINNED" : "RIGID");
+                   << " | vertices: " << mesh.vertices.size()
+                   << " | referenced: " << referencedCount
+                   << " | referenced size XYZ: "
+                   << referencedExtent.x << ", "
+                   << referencedExtent.y << ", " << referencedExtent.z
+                   << " | pivot: P" << mesh.pivotIndex << " "
+                   << (pivotName.empty() ? "<unnamed>" : pivotName)
+                   << " | texture: " << mesh.textureIndex
+                   << " | weighted vertices: " << weightedVertices
+                   << " | joints used: " << usedJointCount
+                   << " | " << (mesh.skinned ? "SKINNED" : "RIGID");
         }
         report << "\nMODEL TEXTURES"
                << "\nNames: " << textureNames_.size()
