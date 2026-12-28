@@ -352,7 +352,7 @@ void RenderThread::run() noexcept {
 
             setStatus("EGL_ATTACHING");
 
-            if (!egl.attach(retainedWindow.get())) {
+            if (!egl.attach(retainedWindow.get(), gameDataPath_)) {
                 setStatus("EGL_ATTACH_FAILED");
 
                 releaseGraphics();
