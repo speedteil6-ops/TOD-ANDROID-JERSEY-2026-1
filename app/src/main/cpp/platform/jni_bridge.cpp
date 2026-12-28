@@ -5,6 +5,7 @@
 #include "assets/model_reader.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstdint>
 #include <exception>
@@ -39,6 +40,32 @@ bool endsWithMain(std::string value) {
     return value.size() >= 5 && value.compare(value.size() - 5, 5, ".main") == 0;
 }
 
+bool endsWithInsensitive(const std::string& value, std::string_view suffix) {
+    if (value.size() < suffix.size()) return false;
+    const auto start = value.size() - suffix.size();
+    for (std::size_t i = 0; i < suffix.size(); ++i) {
+        const auto ch = static_cast<unsigned char>(value[start + i]);
+        if (static_cast<char>(std::tolower(ch)) != suffix[i]) return false;
+    }
+    return true;
+}
+
+void appendHexBytes(std::ostringstream& out, const tod::assets::ByteSource* source,
+                    std::uint64_t offset, std::size_t limit) {
+    if (!source || offset > source->size()) { out << "<unavailable>"; return; }
+    std::array<std::uint8_t, 64> bytes{};
+    const auto count = static_cast<std::size_t>(
+        std::min<std::uint64_t>(std::min<std::size_t>(limit, bytes.size()),
+                                source->size() - offset));
+    if (count && !source->readAt(offset, bytes.data(), count)) { out << "<read-error>"; return; }
+    constexpr char digits[] = "0123456789ABCDEF";
+    for (std::size_t i = 0; i < count; ++i) {
+        if (i) out << ' ';
+        out << digits[bytes[i] >> 4] << digits[bytes[i] & 0x0F];
+    }
+    if (!count) out << "<empty>";
+}
+
 std::string getJavaString(JNIEnv* env, jstring value) {
     if (!value) return {};
     const char* chars = env->GetStringUTFChars(value, nullptr);
@@ -68,7 +95,11 @@ Java_dev_todjersey_android_MainActivity_nativeValidateNaz(
         std::uint64_t descriptors = 0;
         std::array<std::uint64_t, 11> typeCounts{};
         std::ostringstream catalog;
+        std::ostringstream fragmentInspector;
+        std::ostringstream levelFiles;
         std::size_t catalogLines = 0;
+        std::size_t fragmentDumpCount = 0;
+        std::size_t levelFileCount = 0;
         constexpr std::size_t kMaxCatalogLines = 340;
         constexpr std::size_t kMaxCatalogChars = 36000;
         const char* typeNames[] = {
@@ -76,6 +107,19 @@ Java_dev_todjersey_android_MainActivity_nativeValidateNaz(
             "cutscene", "sound", "streamedSoundInfo", "animation", "meshColor"
         };
         tod::assets::TodMainDecoder decoder;
+
+        constexpr std::size_t kMaxLevelFiles = 80;
+        for (const auto& entry : loaded.value->entries()) {
+            const bool levelFile = endsWithInsensitive(entry.path, ".map")
+                || endsWithInsensitive(entry.path, ".submap")
+                || endsWithInsensitive(entry.path, ".mission")
+                || endsWithInsensitive(entry.path, ".playerdata");
+            if (levelFile && levelFileCount < kMaxLevelFiles) {
+                if (levelFileCount) levelFiles << "\n";
+                levelFiles << entry.path;
+                ++levelFileCount;
+            }
+        }
 
         for (const auto& entry : loaded.value->entries()) {
             if (!endsWithMain(entry.path)) continue;
@@ -89,7 +133,13 @@ Java_dev_todjersey_android_MainActivity_nativeValidateNaz(
             if (!assets) { ++failedMain; continue; }
             ++parsedMain;
             descriptors += assets->size();
-            for (const auto& asset : *assets) {
+            std::string lowerMainPath = entry.path;
+            std::transform(lowerMainPath.begin(), lowerMainPath.end(), lowerMainPath.begin(),
+                [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+            const bool isSharedMain = lowerMainPath.find("/shared/") != std::string::npos;
+            auto infoSource = isSharedMain ? main->openInfo() : nullptr;
+            for (std::size_t assetIndex = 0; assetIndex < assets->size(); ++assetIndex) {
+                const auto& asset = (*assets)[assetIndex];
                 const auto type = static_cast<std::size_t>(asset.type);
                 if (type < typeCounts.size()) ++typeCounts[type];
                 std::string lowerName = asset.name;
@@ -109,6 +159,20 @@ Java_dev_todjersey_android_MainActivity_nativeValidateNaz(
                     || asset.type == tod::assets::MainAssetType::fragment
                     || (asset.type == tod::assets::MainAssetType::streamedSoundInfo
                         && worldOrSceneName);
+
+                // Bounded raw samples only: no undocumented fragment layout is assumed.
+                if (isSharedMain && asset.type == tod::assets::MainAssetType::fragment
+                    && fragmentDumpCount < 24) {
+                    auto payload = main->openPayload(assetIndex);
+                    fragmentInspector << "\n[" << fragmentDumpCount << "] " << asset.name
+                        << "\nINFO offset=" << asset.infoOffset << " bytes=";
+                    appendHexBytes(fragmentInspector, infoSource.get(), asset.infoOffset, 64);
+                    fragmentInspector << "\nPAYLOAD index=" << assetIndex << " size="
+                        << (payload ? payload->size() : 0) << " bytes=";
+                    appendHexBytes(fragmentInspector, payload.get(), 0, 48);
+                    fragmentInspector << "\n";
+                    ++fragmentDumpCount;
+                }
                 if (usefulType && catalogLines < kMaxCatalogLines
                     && catalog.tellp() < static_cast<std::streampos>(kMaxCatalogChars)) {
                     if (catalogLines) catalog << "\n";
@@ -129,9 +193,17 @@ Java_dev_todjersey_android_MainActivity_nativeValidateNaz(
             << "\n\nRESOURCE TYPE COUNTS:";
         for (std::size_t i = 0; i < typeCounts.size(); ++i)
             out << "\n" << typeNames[i] << ": " << typeCounts[i];
+        if (levelFileCount)
+            out << "\n\nLEVEL / MISSION FILES (" << levelFileCount
+                << "):\n" << levelFiles.str();
+        else
+            out << "\n\nLEVEL / MISSION FILES: none found as standalone NAZ entries";
         if (catalogLines)
             out << "\n\nRESOURCE CATALOG (first " << catalogLines
                 << " entries):\n" << catalog.str();
+        if (fragmentDumpCount)
+            out << "\n\nFRAGMENT RAW SAMPLES (" << fragmentDumpCount
+                << ", bounded hex; not decoded):\n" << fragmentInspector.str();
         return env->NewStringUTF(out.str().c_str());
 
     } catch (const std::exception& e) {
