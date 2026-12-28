@@ -49,9 +49,28 @@ public final class MainActivity extends Activity
     private boolean diagnosticsVisible = false;
     private boolean proceduralAnimationEnabled = false;
 
+    private Surface attachedSurface = null;
     private int surfaceWidth = 0;
     private int surfaceHeight = 0;
+    private int surfaceRetryCount = 0;
     private String pendingReport = "";
+
+    private final Runnable surfaceAttachRetry = new Runnable() {
+        @Override
+        public void run() {
+            if (nativeHandle == 0) return;
+            Surface current = surfaceView.getHolder().getSurface();
+            if (current != null && current.isValid()) {
+                attachSurface();
+                return;
+            }
+            if (++surfaceRetryCount <= 40) {
+                mainHandler.postDelayed(this, 250);
+            } else {
+                recordSurfaceEvent("Surface unavailable after 10 seconds.");
+            }
+        }
+    };
 
     private final ExecutorService ioExecutor =
             Executors.newSingleThreadExecutor();
@@ -251,11 +270,19 @@ public final class MainActivity extends Activity
         String date = new SimpleDateFormat(
                 "yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
 
+        String liveRendererStatus = rendererStatus.getText().toString();
+        if (nativeHandle != 0 && nativeLoaded) {
+            try {
+                liveRendererStatus = nativeGetRendererStatus(nativeHandle);
+            } catch (Exception error) {
+                liveRendererStatus = "STATUS_READ_FAILED: " + error.getMessage();
+            }
+        }
         pendingReport =
                 "TOD ANDROID JERSEY DIAGNOSTICS\n"
                 + "Date: " + date + "\n"
                 + "Native library loaded: " + nativeLoaded + "\n"
-                + "Renderer status: " + rendererStatus.getText()
+                + "Renderer status: Renderer: " + liveRendererStatus
                 + "\nProcedural animation enabled: " + proceduralAnimationEnabled
                 + "\n\nAPPLICATION STATUS:\n"
                 + status.getText() + "\n\n";
@@ -415,6 +442,7 @@ public final class MainActivity extends Activity
         }
 
         mainHandler.removeCallbacks(rendererStatusPoll);
+        mainHandler.removeCallbacks(surfaceAttachRetry);
         if (nativeHandle != 0) {
             nativeDestroy(nativeHandle);
             nativeHandle = 0;
@@ -432,28 +460,54 @@ public final class MainActivity extends Activity
 
         nativeSetProceduralAnimation(
                 nativeHandle, proceduralAnimationEnabled);
-        if (surfaceAvailable) {
-            attachSurface();
-        }
+        attachedSurface = null;
+        surfaceRetryCount = 0;
+        attachSurface();
         nativeSetResumed(nativeHandle, resumed);
+        if (!surfaceAvailable) {
+            mainHandler.removeCallbacks(surfaceAttachRetry);
+            mainHandler.postDelayed(surfaceAttachRetry, 250);
+        }
         mainHandler.post(rendererStatusPoll);
     }
 
     private void attachSurface() {
-        if (nativeHandle == 0 || !surfaceAvailable) return;
+        if (nativeHandle == 0) return;
 
         Surface surface = surfaceView.getHolder().getSurface();
-        if (surface != null && surface.isValid()) {
-            nativeSetSurface(nativeHandle, surface);
-            if (surfaceWidth > 0 && surfaceHeight > 0) {
-                nativeResize(nativeHandle, surfaceWidth, surfaceHeight);
+        if (surface == null || !surface.isValid()) {
+            if (surfaceRetryCount == 0) {
+                recordSurfaceEvent("Waiting for a valid Android Surface.");
             }
+            mainHandler.removeCallbacks(surfaceAttachRetry);
+            mainHandler.postDelayed(surfaceAttachRetry, 250);
+            return;
+        }
+
+        surfaceAvailable = true;
+        if (attachedSurface != surface) {
+            nativeSetSurface(nativeHandle, surface);
+            attachedSurface = surface;
+            recordSurfaceEvent("Native Surface attached.");
+        }
+        if (surfaceWidth > 0 && surfaceHeight > 0) {
+            nativeResize(nativeHandle, surfaceWidth, surfaceHeight);
+        }
+        surfaceRetryCount = 0;
+        mainHandler.removeCallbacks(surfaceAttachRetry);
+    }
+
+    private void recordSurfaceEvent(String message) {
+        if (status != null) {
+            status.append("\\n" + message);
         }
     }
 
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
         surfaceAvailable = true;
+        surfaceRetryCount = 0;
+        recordSurfaceEvent("Android Surface created.");
         attachSurface();
     }
 
@@ -462,10 +516,10 @@ public final class MainActivity extends Activity
             SurfaceHolder holder, int format, int width, int height) {
         surfaceWidth = width;
         surfaceHeight = height;
-
-        // Surface callbacks may arrive before the renderer is created, or
-        // while the Surface object is not yet valid. Retry attachment here
-        // instead of only sending a resize to a renderer with no window.
+        Surface current = holder.getSurface();
+        surfaceAvailable = current != null && current.isValid();
+        recordSurfaceEvent("Surface changed: " + width + "x" + height
+                + ", valid=" + surfaceAvailable + ".");
         if (nativeHandle != 0) {
             attachSurface();
         }
@@ -474,6 +528,9 @@ public final class MainActivity extends Activity
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
         surfaceAvailable = false;
+        attachedSurface = null;
+        mainHandler.removeCallbacks(surfaceAttachRetry);
+        recordSurfaceEvent("Android Surface destroyed.");
         if (nativeHandle != 0) {
             nativeSetSurface(nativeHandle, null);
         }
@@ -485,6 +542,7 @@ public final class MainActivity extends Activity
         resumed = true;
         if (nativeHandle != 0) {
             nativeSetResumed(nativeHandle, true);
+            attachSurface();
         }
     }
 
