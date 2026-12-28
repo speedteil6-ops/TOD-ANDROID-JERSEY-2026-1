@@ -284,6 +284,24 @@ std::size_t animationBoneCoverage(
     return matched;
 }
 
+int animationNamePreference(std::string_view rawName) {
+    const std::string name = lowerText(std::string(rawName));
+    int score = 0;
+    if (name.find("idle") != std::string::npos) score += 100;
+    if (name.find("relax") != std::string::npos) score += 25;
+    if (name.find("stand") != std::string::npos) score += 20;
+    if (name.find("breath") != std::string::npos) score += 15;
+    if (name.find("crouch") != std::string::npos) score -= 100;
+    if (name.find("duck") != std::string::npos) score -= 80;
+    if (name.find("kneel") != std::string::npos) score -= 80;
+    if (name.find("sit") != std::string::npos) score -= 70;
+    if (name.find("walk") != std::string::npos) score -= 20;
+    if (name.find("run") != std::string::npos) score -= 20;
+    if (name.find("jump") != std::string::npos) score -= 20;
+    if (name.find("attack") != std::string::npos) score -= 30;
+    return score;
+}
+
 bool loadSharedAnimation(
     const assets::GameData& data,
     const assets::NazArchive& archive,
@@ -300,6 +318,9 @@ bool loadSharedAnimation(
         assets::AnimationResource best;
         std::string bestName;
         std::size_t bestCoverage = 0;
+        int bestNamePreference = std::numeric_limits<int>::min();
+        std::string candidateInventory;
+        std::size_t inventoriedCandidates = 0;
         std::size_t mainFiles = 0;
         std::size_t animationDescriptors = 0;
         std::size_t decodedAnimations = 0;
@@ -381,10 +402,30 @@ bool loadSharedAnimation(
                 }
                 const std::size_t coverage =
                     animationBoneCoverage(pivots, candidate);
+                const int namePreference =
+                    animationNamePreference(asset.name);
+                if (inventoriedCandidates < 16) {
+                    if (!candidateInventory.empty()) candidateInventory += " | ";
+                    candidateInventory += asset.name;
+                    candidateInventory += " [bones=";
+                    candidateInventory += std::to_string(coverage);
+                    candidateInventory += "/";
+                    candidateInventory += std::to_string(namedPivotCount);
+                    candidateInventory += ", frames=";
+                    candidateInventory += std::to_string(candidate.frameCount);
+                    candidateInventory += ", nameScore=";
+                    candidateInventory += std::to_string(namePreference);
+                    candidateInventory += "]";
+                    ++inventoriedCandidates;
+                }
                 if (coverage > bestCoverage
                     || (coverage == bestCoverage
+                        && namePreference > bestNamePreference)
+                    || (coverage == bestCoverage
+                        && namePreference == bestNamePreference
                         && candidate.frameCount > best.frameCount)) {
                     bestCoverage = coverage;
+                    bestNamePreference = namePreference;
                     bestName = asset.name;
                     bestTrackNames.clear();
                     for (std::size_t i = 0;
@@ -394,16 +435,12 @@ bool loadSharedAnimation(
                     }
                     best = std::move(candidate);
                 }
-                // A complete named-bone match is the maximum possible result.
-                // Keep the first full match and skip decoding unrelated clips.
-                if (namedPivotCount > 0 && bestCoverage == namedPivotCount) {
+                if (namedPivotCount > 0 && coverage == namedPivotCount) {
                     fullCoverageFound = true;
                     if (progress) progress("ANIMATION_SCAN_FULL_BONE_MATCH");
-                    break;
                 }
                 if (decodedAnimations % 8 == 0) std::this_thread::yield();
             }
-            if (fullCoverageFound) break;
         }
 
         if (progress) progress("ANIMATION_SCAN_COMPLETE");
