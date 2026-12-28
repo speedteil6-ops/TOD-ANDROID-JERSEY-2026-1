@@ -125,6 +125,14 @@ Vec3 transformPoint(const Transform& transform, Vec3 point) noexcept {
     return add(rotate(transform.rotation, point), transform.position);
 }
 
+Transform inverseTransform(const Transform& transform) noexcept {
+    const Quat inverseRotation = conjugate(normalize(transform.rotation));
+    return {
+        inverseRotation,
+        rotate(inverseRotation, mul(transform.position, -1.0F))
+    };
+}
+
 struct CpuVertex {
     Vec3 position;
     Vec3 normal;
@@ -955,10 +963,38 @@ public:
     ModelPreviewEngine(
         std::vector<CpuMesh> meshes,
         std::vector<assets::RgbaImage> textures,
-        std::vector<std::string> textureNames)
+        std::vector<std::string> textureNames,
+        std::vector<assets::ModelPivot> pivots,
+        assets::AnimationResource animation,
+        Vec3 modelCenter,
+        float modelScale,
+        std::string animationDiagnostics)
         : meshes_(std::move(meshes)),
           textures_(std::move(textures)),
-          textureNames_(std::move(textureNames)) {}
+          textureNames_(std::move(textureNames)),
+          pivots_(std::move(pivots)),
+          animation_(std::move(animation)),
+          modelCenter_(modelCenter),
+          modelScale_(modelScale),
+          animationDiagnostics_(std::move(animationDiagnostics)) {
+        if (!buildBindPose(pivots_, bindLocal_, bindWorld_)) {
+            bindPoseValid_ = false;
+        }
+        boneTracks_.assign(pivots_.size(), nullptr);
+        for (const auto& track : animation_.tracks) {
+            if (track.positions.empty() && track.rotations.empty()) continue;
+            const auto trackName = lowerText(track.boneName);
+            for (std::size_t i = 0; i < pivots_.size(); ++i) {
+                if (!pivots_[i].name.empty()
+                    && lowerText(pivots_[i].name) == trackName
+                    && boneTracks_[i] == nullptr) {
+                    boneTracks_[i] = &track;
+                    ++mappedBoneCount_;
+                    break;
+                }
+            }
+        }
+    }
 
     const char* graphicsError() const noexcept override {
         if (shaderError_[0] != '\0') return shaderError_;
@@ -1115,6 +1151,12 @@ public:
         glUseProgram(program_);
         glUniform1i(textureLocation_, 0);
 
+        if (!bindPoseValid_ || !buildPose(0.0)) {
+            graphicsError_ = "BIND_POSE_BUILD_FAILED";
+            releaseGraphics();
+            return false;
+        }
+
         for (const auto& source : meshes_) {
             if (source.vertices.empty()) continue;
 
@@ -1129,29 +1171,9 @@ public:
                 return false;
             }
 
-            std::vector<GpuVertex> vertices;
-            vertices.reserve(source.vertices.size());
-
-            for (const auto& vertex : source.vertices) {
-                vertices.push_back({
-                    {
-                        vertex.position.x,
-                        vertex.position.y,
-                        vertex.position.z
-                    },
-                    {
-                        vertex.normal.x,
-                        vertex.normal.y,
-                        vertex.normal.z
-                    },
-                    {
-                        vertex.uv[0],
-                        vertex.uv[1]
-                    }
-                });
-            }
-
             GpuMesh gpu;
+            gpu.dynamicVertices.resize(source.vertices.size());
+            buildGpuVertices(source, gpu.dynamicVertices);
             gpu.textureIndex = source.textureIndex;
             gpu.primitive = primitiveToGl(source.primitive);
             gpu.indexed = !source.indices.empty();
@@ -1190,9 +1212,9 @@ public:
             glBufferData(
                 GL_ARRAY_BUFFER,
                 static_cast<GLsizeiptr>(
-                    vertices.size() * sizeof(GpuVertex)),
-                vertices.data(),
-                GL_STATIC_DRAW);
+                    gpu.dynamicVertices.size() * sizeof(GpuVertex)),
+                gpu.dynamicVertices.data(),
+                GL_DYNAMIC_DRAW);
 
             glEnableVertexAttribArray(0);
             glVertexAttribPointer(
@@ -1258,7 +1280,7 @@ public:
                 return false;
             }
 
-            gpuMeshes_.push_back(gpu);
+            gpuMeshes_.push_back(std::move(gpu));
         }
 
         glBindVertexArray(0);
@@ -1342,6 +1364,7 @@ public:
                 time.elapsedSeconds * 0.35,
                 6.28318530718));
 
+        updateDynamicBuffers(time.elapsedSeconds);
         glUseProgram(program_);
         glUniform1f(angleLocation_, angle);
         glUniform1f(aspectLocation_, aspect_);
