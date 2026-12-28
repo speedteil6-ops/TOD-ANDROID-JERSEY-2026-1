@@ -19,7 +19,7 @@ constexpr std::uint64_t kModelHeaderSize = 0x38;
 constexpr std::uint64_t kTextureReferenceStride = 0x08;
 constexpr std::uint64_t kPivotStride = 0x7C;
 constexpr std::uint64_t kSkinnedMeshStride = 0x3C;
-constexpr std::uint64_t kMeshBufferMinimumSize = 0x14;
+constexpr std::uint64_t kMeshBufferMinimumSize = 0x4C;
 constexpr std::uint64_t kVertexBufferMinimumSize = 0x16;
 constexpr std::uint64_t kIndexBufferMinimumSize = 0x10;
 
@@ -274,73 +274,77 @@ bool mapPrimitive(std::uint32_t topology, ModelPrimitive& primitive) noexcept {
     }
 }
 
-bool tryReadSkin(const BinaryReader& reader, std::uint64_t indexData,
-                 std::uint64_t indexBytes, std::uint64_t vertexData,
-                 std::uint32_t vertexCount, std::uint16_t vertexStride,
-                 std::uint32_t pivotCount, ModelMesh& mesh) {
-    std::uint64_t afterIndices = 0;
-    if (!addOffset(indexData, indexBytes, afterIndices)) return false;
-    const std::uint64_t skinData = (afterIndices + 3U) & ~std::uint64_t{3};
-    const std::uint64_t skinStride =
-        static_cast<std::uint64_t>(vertexStride) + 0x40ULL;
-    if (vertexCount > std::numeric_limits<std::uint64_t>::max() / skinStride) {
+bool tryReadSkin(const BinaryReader& reader, std::uint64_t meshBuffer,
+                 std::uint32_t vertexCount, std::uint32_t pivotCount,
+                 ModelMesh& mesh) {
+    // The two skin streams are independent self-relative pointers in MeshBuffer:
+    // +0x44 -> 96-byte records, +0x48 -> one u16 influence count per vertex.
+    std::uint64_t skinData = 0;
+    std::uint64_t influenceData = 0;
+    bool skinNull = false;
+    bool influenceNull = false;
+    if (!resolveRelative(reader, meshBuffer + 0x44, skinData, skinNull)
+        || !resolveRelative(reader, meshBuffer + 0x48, influenceData, influenceNull)
+        || skinNull || influenceNull) {
+        return false; // Runtime debug-fill / rigid mesh: keep the mesh rigid.
+    }
+
+    constexpr std::uint64_t kSkinStride = 0x60;
+    constexpr std::uint64_t kInfluenceStride = 2;
+    if (vertexCount > std::numeric_limits<std::uint64_t>::max() / kSkinStride
+        || vertexCount > std::numeric_limits<std::uint64_t>::max() / kInfluenceStride) {
         return false;
     }
-    const std::uint64_t skinBytes = std::uint64_t{vertexCount} * skinStride;
-    if (!rangeFits(reader.size(), skinData, skinBytes)) return false;
+    const std::uint64_t skinBytes = std::uint64_t{vertexCount} * kSkinStride;
+    const std::uint64_t influenceBytes =
+        std::uint64_t{vertexCount} * kInfluenceStride;
+    if (!rangeFits(reader.size(), skinData, skinBytes)
+        || !rangeFits(reader.size(), influenceData, influenceBytes)) {
+        return false;
+    }
 
-    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(skinBytes));
-    if (!reader.readBytes(skinData, bytes.data(), bytes.size())) return false;
+    std::vector<std::uint8_t> records(static_cast<std::size_t>(skinBytes));
+    if (!reader.readBytes(skinData, records.data(), records.size())) return false;
 
     std::vector<ModelSkinWeights> decoded(vertexCount);
-
     for (std::uint32_t vertex = 0; vertex < vertexCount; ++vertex) {
-        const auto* record =
-            bytes.data() + static_cast<std::size_t>(vertex) * skinStride;
-        const auto sourceOffset =
-            vertexData + std::uint64_t{vertex} * vertexStride;
-
-        std::vector<std::uint8_t> original(vertexStride);
-        if (!reader.readBytes(sourceOffset, original.data(), original.size())
-            || std::memcmp(record, original.data(), vertexStride) != 0) {
+        std::uint16_t influenceCount = 0;
+        const std::uint64_t countOffset =
+            influenceData + std::uint64_t{vertex} * kInfluenceStride;
+        if (!readU16(reader, countOffset, influenceCount)
+            || influenceCount == 0 || influenceCount > 4) {
             return false;
         }
 
-        struct Influence {
-            std::uint32_t joint;
-            float weight;
-        };
-        std::array<Influence, 8> influences{};
-        std::size_t influenceCount = 0;
+        const auto* record =
+            records.data() + static_cast<std::size_t>(vertex) * kSkinStride;
+        std::array<std::uint32_t, 4> joints{};
+        std::array<float, 4> weights{};
+        float totalWeight = 0.0F;
 
-        const auto* jointBytes = record + vertexStride;
-        const auto* weightBytes = jointBytes + 0x20;
-
-        for (std::size_t i = 0; i < 8; ++i) {
-            const auto joint = readU32Bytes(jointBytes + i * 4);
-            const auto weight = readF32Bytes(weightBytes + i * 4);
-            if (joint < pivotCount && std::isfinite(weight)
-                && weight > 0.0F && weight <= 1.01F) {
-                influences[influenceCount++] = {joint, weight};
+        for (std::size_t i = 0; i < influenceCount; ++i) {
+            std::int32_t joint = 0;
+            const auto jointBits = readU32Bytes(record + 0x20 + i * 4);
+            std::memcpy(&joint, &jointBits, sizeof(joint));
+            const float weight = readF32Bytes(record + 0x40 + i * 4);
+            if (joint < 0 || static_cast<std::uint32_t>(joint) >= pivotCount
+                || !std::isfinite(weight) || weight < 0.0F || weight > 1.01F) {
+                return false;
             }
+            joints[i] = static_cast<std::uint32_t>(joint);
+            weights[i] = weight;
+            totalWeight += weight;
         }
 
-        if (influenceCount == 0) return false;
-        std::sort(influences.begin(), influences.begin() + influenceCount,
-                  [](const Influence& a, const Influence& b) {
-                      return a.weight > b.weight;
-                  });
-
-        const auto kept = std::min<std::size_t>(4, influenceCount);
-        float totalWeight = 0.0F;
-        for (std::size_t i = 0; i < kept; ++i) totalWeight += influences[i].weight;
-        if (!std::isfinite(totalWeight) || totalWeight <= 1.0e-8F) return false;
+        if (!std::isfinite(totalWeight) || totalWeight <= 1.0e-8F) {
+            return false;
+        }
 
         auto& skin = decoded[vertex];
-        skin.influenceCount = static_cast<std::uint8_t>(kept);
-        for (std::size_t i = 0; i < kept; ++i) {
-            skin.joints[i] = influences[i].joint;
-            skin.weights[i] = influences[i].weight / totalWeight;
+        skin.influenceCount = static_cast<std::uint8_t>(influenceCount);
+        for (std::size_t i = 0; i < influenceCount; ++i) {
+            skin.joints[i] = joints[i];
+            skin.weights[i] = weights[i] / totalWeight;
         }
     }
 
@@ -519,12 +523,10 @@ bool readMesh(const BinaryReader& reader, std::uint64_t skinnedMesh,
         mesh.indices[i] = index;
     }
 
-    // Kapow skin records follow the index array, aligned to four bytes.
-    // Each skin vertex repeats the ordinary vertex followed by 8 joint IDs
-    // and 8 float weights (0x40 bytes).
+    // Skin records and influence counts are separate MeshBuffer streams.
+    // Invalid/debug-fill pointers leave this mesh rigid without rejecting geometry.
     if (indexCount >= 3) {
-        (void)tryReadSkin(reader, indexData, indexBytes, vertexData,
-                          vertexCount, stride, pivotCount, mesh);
+        (void)tryReadSkin(reader, meshBuffer, vertexCount, pivotCount, mesh);
     }
 
     totalVertices += vertexCount;
