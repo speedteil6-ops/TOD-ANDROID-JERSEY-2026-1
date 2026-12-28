@@ -40,6 +40,7 @@ public final class MainActivity extends Activity
     private Button importButton;
     private Button diagnosticsButton;
     private Button exportButton;
+    private Button proceduralButton;
     private LinearLayout diagnosticsPanel;
 
     private long nativeHandle = 0;
@@ -47,6 +48,7 @@ public final class MainActivity extends Activity
     private boolean resumed = false;
     private boolean nativeLoaded = false;
     private boolean diagnosticsVisible = false;
+    private boolean proceduralAnimationEnabled = false;
 
     private int surfaceWidth = 0;
     private int surfaceHeight = 0;
@@ -78,6 +80,8 @@ public final class MainActivity extends Activity
     private static native String nativeValidateTextures(String directory);
     private static native String nativeValidateModels(String directory);
     private static native String nativeGetRendererStatus(long handle);
+    private static native void nativeSetProceduralAnimation(
+            long handle, boolean enabled);
 
     private static native long nativeCreate(String directory);
     private static native void nativeSetSurface(long handle, Surface surface);
@@ -143,6 +147,14 @@ public final class MainActivity extends Activity
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT));
 
+        proceduralButton = new Button(this);
+        updateProceduralButtonText();
+        diagnosticsPanel.addView(proceduralButton,
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT));
+        proceduralButton.setOnClickListener(v -> toggleProceduralAnimation());
+
         exportButton = new Button(this);
         exportButton.setText("Export diagnostics");
         diagnosticsPanel.addView(exportButton,
@@ -192,6 +204,24 @@ public final class MainActivity extends Activity
         exportButton.setOnClickListener(v -> exportDiagnostics());
     }
 
+    private void updateProceduralButtonText() {
+        proceduralButton.setText(proceduralAnimationEnabled
+                ? "Процедурная анимация: ВКЛ"
+                : "Процедурная анимация: ВЫКЛ");
+    }
+
+    private void toggleProceduralAnimation() {
+        proceduralAnimationEnabled = !proceduralAnimationEnabled;
+        updateProceduralButtonText();
+        if (nativeHandle != 0 && nativeLoaded) {
+            nativeSetProceduralAnimation(
+                    nativeHandle, proceduralAnimationEnabled);
+        }
+        status.append(proceduralAnimationEnabled
+                ? "\nProcedural animation enabled."
+                : "\nProcedural animation disabled.");
+    }
+
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
@@ -232,6 +262,7 @@ public final class MainActivity extends Activity
                 + "Date: " + date + "\n"
                 + "Native library loaded: " + nativeLoaded + "\n"
                 + "Renderer status: " + rendererStatus.getText()
+                + "\nProcedural animation enabled: " + proceduralAnimationEnabled
                 + "\n\nAPPLICATION STATUS:\n"
                 + status.getText() + "\n\n";
 
@@ -396,6 +427,8 @@ public final class MainActivity extends Activity
             return;
         }
 
+        nativeSetProceduralAnimation(
+                nativeHandle, proceduralAnimationEnabled);
         if (surfaceAvailable) {
             attachSurface();
         }
