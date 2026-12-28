@@ -334,7 +334,6 @@ bool loadSharedAnimation(
                 [](const assets::ModelPivot& pivot) {
                     return !pivot.name.empty();
                 }));
-        bool fullCoverageFound = false;
 
         // AnimationAsset records live in the MAIN info buffer itself.
         // Their keyframe block is addressed by the record's +0x5C self-relative
@@ -435,9 +434,9 @@ bool loadSharedAnimation(
                     }
                     best = std::move(candidate);
                 }
-                if (namedPivotCount > 0 && coverage == namedPivotCount) {
-                    fullCoverageFound = true;
-                    if (progress) progress("ANIMATION_SCAN_FULL_BONE_MATCH");
+                if (namedPivotCount > 0 && coverage == namedPivotCount
+                    && progress) {
+                    progress("ANIMATION_SCAN_FULL_BONE_MATCH");
                 }
                 if (decodedAnimations % 8 == 0) std::this_thread::yield();
             }
@@ -478,7 +477,23 @@ bool loadSharedAnimation(
                << "\nMapped bones: " << bestCoverage
                << "/" << namedPivotCount
                << "\nChannel names: " << bestTrackNames
-               << "\nMAIN files: " << mainFiles;
+               << "\nName preference: " << bestNamePreference
+               << "\nFirst-frame key samples:";
+        for (std::size_t i = 0; i < output.tracks.size() && i < 8; ++i) {
+            const auto& track = output.tracks[i];
+            report << "\n  " << track.boneName;
+            if (!track.positions.empty()) {
+                const auto& p = track.positions.front().value;
+                report << " pos=(" << p.x << "," << p.y << "," << p.z << ")";
+            }
+            if (!track.rotations.empty()) {
+                const auto& q = track.rotations.front().value;
+                report << " rot=(" << q.x << "," << q.y << "," << q.z << "," << q.w << ")";
+            }
+        }
+        report << "\nMAIN files: " << mainFiles
+               << "\nCandidates (first 16 decoded): "
+               << (candidateInventory.empty() ? "none" : candidateInventory);
         diagnostics = report.str();
         return true;
     } catch (...) {
