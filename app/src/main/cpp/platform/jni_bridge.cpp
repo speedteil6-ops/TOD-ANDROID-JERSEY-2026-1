@@ -66,6 +66,15 @@ Java_dev_todjersey_android_MainActivity_nativeValidateNaz(
 
         std::size_t mainCount = 0, parsedMain = 0, failedMain = 0;
         std::uint64_t descriptors = 0;
+        std::array<std::uint64_t, 11> typeCounts{};
+        std::ostringstream catalog;
+        std::size_t catalogLines = 0;
+        constexpr std::size_t kMaxCatalogLines = 80;
+        constexpr std::size_t kMaxCatalogChars = 12000;
+        const char* typeNames[] = {
+            "texture", "font", "text", "model", "fragment", "movie",
+            "cutscene", "sound", "streamedSoundInfo", "animation", "meshColor"
+        };
         tod::assets::TodMainDecoder decoder;
 
         for (const auto& entry : loaded.value->entries()) {
@@ -75,11 +84,21 @@ Java_dev_todjersey_android_MainActivity_nativeValidateNaz(
             auto source = loaded.value->openEntry(entry.path, issue);
             if (!source) { ++failedMain; continue; }
             auto main = decoder.decode(std::move(source), issue);
-            if (main && main->header()) {
-                ++parsedMain;
-                descriptors += main->header()->fileCount;
-            } else {
-                ++failedMain;
+            if (!main || !main->header()) { ++failedMain; continue; }
+            auto assets = main->indexPcDescriptors(issue);
+            if (!assets) { ++failedMain; continue; }
+            ++parsedMain;
+            descriptors += assets->size();
+            for (const auto& asset : *assets) {
+                const auto type = static_cast<std::size_t>(asset.type);
+                if (type < typeCounts.size()) ++typeCounts[type];
+                if (catalogLines < kMaxCatalogLines
+                    && catalog.tellp() < static_cast<std::streampos>(kMaxCatalogChars)) {
+                    if (catalogLines) catalog << "\n";
+                    catalog << typeNames[type < 11 ? type : 0] << " | " << entry.path
+                            << " | " << asset.name;
+                    ++catalogLines;
+                }
             }
         }
 
@@ -87,10 +106,17 @@ Java_dev_todjersey_android_MainActivity_nativeValidateNaz(
         out << ((failedMain == 0 && mainCount > 0) ? "NAZ OK" : "NAZ PARTIAL")
             << "\nEntries: " << loaded.value->entries().size()
             << "\nMAIN found: " << mainCount
-            << "\nMAIN parsed: " << parsedMain
+            << "\nMAIN parsed/indexed: " << parsedMain
             << "\nMAIN failed: " << failedMain
-            << "\nResource descriptors: " << descriptors;
+            << "\nResource descriptors: " << descriptors
+            << "\n\nRESOURCE TYPE COUNTS:";
+        for (std::size_t i = 0; i < typeCounts.size(); ++i)
+            out << "\n" << typeNames[i] << ": " << typeCounts[i];
+        if (catalogLines)
+            out << "\n\nRESOURCE CATALOG (first " << catalogLines
+                << " entries):\n" << catalog.str();
         return env->NewStringUTF(out.str().c_str());
+
     } catch (const std::exception& e) {
         return env->NewStringUTF(e.what());
     } catch (...) {
