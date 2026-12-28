@@ -657,7 +657,7 @@ Java_dev_todjersey_android_MainActivity_nativeExtractNazEntry(
     const std::string destination = getJavaString(env, outputPath);
     if (root.empty() || relative.empty() || destination.empty()
         || relative.find("..") != std::string::npos
-        || relative.find('\\\\') != std::string::npos) {
+        || relative.find('\\') != std::string::npos) {
         return env->NewStringUTF("Invalid extraction path");
     }
     std::string lower = relative;
