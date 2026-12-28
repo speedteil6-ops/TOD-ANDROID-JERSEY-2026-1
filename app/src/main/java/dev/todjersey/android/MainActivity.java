@@ -296,18 +296,18 @@ public final class MainActivity extends Activity
             }
         }
         StringBuilder report = new StringBuilder();
-        report.append("TOD ANDROID JERSEY DIAGNOSTICS\\n")
-                .append("Date: ").append(date).append("\\n")
-                .append("Native library loaded: ").append(nativeLoaded).append("\\n")
+        report.append("TOD ANDROID JERSEY DIAGNOSTICS\n")
+                .append("Date: ").append(date).append('\n')
+                .append("Native library loaded: ").append(nativeLoaded).append('\n')
                 .append("Renderer status: Renderer: ").append(liveRendererStatus)
-                .append("\\nProcedural animation enabled: ")
+                .append("\nProcedural animation enabled: ")
                 .append(proceduralAnimationEnabled)
-                .append("\\n\\nAPPLICATION STATUS:\\n")
-                .append(status.getText()).append("\\n\\n");
+                .append("\n\nAPPLICATION STATUS:\n")
+                .append(status.getText()).append("\n\n");
 
         File directory = new File(getFilesDir(), "game-data");
         File logFile = new File(directory, "tod-diagnostics.log");
-        report.append("NATIVE DIAGNOSTICS LOG (snapshot before export):\\n");
+        report.append("NATIVE DIAGNOSTICS LOG (snapshot before export):\n");
         if (logFile.isFile()) {
             try (FileInputStream input = new FileInputStream(logFile)) {
                 byte[] buffer = new byte[8192];
@@ -317,24 +317,36 @@ public final class MainActivity extends Activity
                 }
             } catch (Exception error) {
                 report.append("Could not read native log: ")
-                        .append(error.getMessage()).append("\\n");
+                        .append(error.getMessage()).append('\n');
             }
         } else {
-            report.append("Native log not found.\\n");
+            report.append("Native log not found.\n");
         }
 
         final String baseReport = report.toString();
         ioExecutor.execute(() -> {
             String catalog;
-            try {
-                catalog = nativeLoaded
-                        ? nativeValidateNaz(directory.getAbsolutePath())
-                        : "NAZ CATALOG UNAVAILABLE: native library not loaded";
-            } catch (Exception error) {
-                catalog = "NAZ CATALOG FAILED: " + error.getMessage();
+            File catalogFile = new File(directory, "tod-resource-catalog.txt");
+            if (catalogFile.isFile()) {
+                StringBuilder cachedCatalog = new StringBuilder();
+                try (FileInputStream input = new FileInputStream(catalogFile)) {
+                    byte[] buffer = new byte[8192];
+                    int count;
+                    while ((count = input.read(buffer)) != -1) {
+                        cachedCatalog.append(new String(buffer, 0, count, "UTF-8"));
+                    }
+                    catalog = cachedCatalog.toString();
+                } catch (Exception error) {
+                    catalog = "NAZ CATALOG CACHE READ FAILED: " + error.getMessage();
+                }
+            } else {
+                catalog = "NAZ CATALOG NOT CACHED. Re-import blocks.naz to create "
+                        + "the resource catalog before the renderer starts.";
             }
+
             final String completeReport = baseReport
-                    + "\\n\\nNAZ RESOURCE CATALOG:\\n" + catalog + "\\n";
+                    + "\n\nNAZ RESOURCE CATALOG (cached; no archive rescan):\n"
+                    + catalog + "\n";
             runOnUiThread(() -> {
                 pendingReport = completeReport;
                 Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
@@ -471,6 +483,9 @@ public final class MainActivity extends Activity
         importButton.setEnabled(false);
         status.setText("Копирование blocks.naz...");
         showDiagnosticsOnError();
+        // Full NAZ indexing is performed only before a renderer exists.
+        // Never run the second archive scan beside the live engine thread.
+        final boolean canBuildCatalogNow = nativeLoaded && nativeHandle == 0;
 
         ioExecutor.execute(() -> {
             String result;
@@ -522,9 +537,36 @@ public final class MainActivity extends Activity
                     backup.delete();
                 }
 
+                runOnUiThread(() -> status.setText(
+                        "Архив скопирован. Индексация ресурсов перед запуском..."));
+
+                String catalog;
+                if (canBuildCatalogNow) {
+                    try {
+                        catalog = nativeValidateNaz(directory.getAbsolutePath());
+                    } catch (Exception catalogError) {
+                        catalog = "NAZ CATALOG FAILED: " + catalogError.getMessage();
+                    }
+                } else {
+                    catalog = "NAZ CATALOG SKIPPED: an existing renderer was active "
+                            + "during import; export was kept non-invasive.";
+                }
+
+                boolean catalogSaved = false;
+                try (FileOutputStream catalogOutput = new FileOutputStream(
+                        new File(directory, "tod-resource-catalog.txt"), false)) {
+                    catalogOutput.write(catalog.getBytes("UTF-8"));
+                    catalogOutput.getFD().sync();
+                    catalogSaved = true;
+                } catch (Exception catalogError) {
+                    catalog += "\nCATALOG CACHE WRITE FAILED: "
+                            + catalogError.getMessage();
+                }
+
                 result = "blocks.naz успешно импортирован."
                         + "\nРазмер файла: " + copied + " байт."
-                        + "\nПроверка архива будет выполняться движком при запуске.";
+                        + "\nКаталог ресурсов: "
+                        + (catalogSaved ? "сохранён." : "не сохранён; см. отчёт.");
                 imported = true;
             } catch (Exception error) {
                 result = "Import failed:\n" + error.getMessage();
