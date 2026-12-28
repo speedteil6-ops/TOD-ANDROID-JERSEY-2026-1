@@ -23,8 +23,19 @@ constexpr char kTag[] = "TodRender";
 
 RenderThread::RenderThread(std::string gameDataPath)
     : gameDataPath_(gameDataPath),
-      data_(std::move(gameDataPath)),
-      worker_([this] { run(); }) {}
+      data_(std::move(gameDataPath)) {
+    // Truncate before starting the worker so early lifecycle events cannot be lost.
+    try {
+        std::ofstream log(gameDataPath_ + "/tod-diagnostics.log",
+                          std::ios::out | std::ios::trunc);
+        if (log) {
+            log << "NATIVE_SESSION_CREATED\n---\n";
+            log.flush();
+        }
+    } catch (...) {
+    }
+    worker_ = std::thread([this] { run(); });
+}
 
 RenderThread::~RenderThread() {
     shutdown();
@@ -35,40 +46,32 @@ std::string RenderThread::status() const {
     return status_;
 }
 
+void RenderThread::recordEvent(const std::string& value) noexcept {
+    try {
+        std::lock_guard lock(logMutex_);
+        std::ofstream log(gameDataPath_ + "/tod-diagnostics.log", std::ios::out | std::ios::app);
+        if (log) {
+            log << value << "\n---\n";
+            log.flush();
+        }
+    } catch (...) {
+    }
+}
+
 void RenderThread::setStatus(const char* value) {
     const std::string message = value ? value : "";
     bool changed = false;
-
     {
         std::lock_guard lock(mutex_);
-
         if (status_ != message) {
             status_ = message;
             changed = true;
         }
     }
-
     if (changed) {
-        __android_log_print(
-            ANDROID_LOG_INFO, kTag,
-            "Renderer status: %s", message.c_str());
-
-        // Keep the latest native renderer diagnostics in the same private
-        // directory from which the Android diagnostics exporter reads.
-        try {
-            // A new renderer session starts a fresh log. Without truncation,
-            // reports mix several app launches and can misidentify old failures.
-            const auto mode = message == "ENGINE_INITIALIZING"
-                ? (std::ios::out | std::ios::trunc)
-                : (std::ios::out | std::ios::app);
-            std::ofstream log(gameDataPath_ + "/tod-diagnostics.log", mode);
-            if (log) {
-                log << message << "\n---\n";
-                log.flush();
-            }
-        } catch (...) {
-            // Logging is best-effort and must not interrupt rendering.
-        }
+        __android_log_print(ANDROID_LOG_INFO, kTag,
+                            "Renderer status: %s", message.c_str());
+        recordEvent("STATUS: " + message);
     }
 }
 
@@ -91,7 +94,13 @@ void RenderThread::setWindow(WindowRef window) noexcept {
     ++desired_.graphicsGeneration;
 
     const auto revision = ++desired_.revision;
+    const bool attached = static_cast<bool>(desired_.window);
+    const int width = desired_.width;
+    const int height = desired_.height;
     changed_.notify_all();
+    recordEvent(std::string("SURFACE_SET: attached=") + (attached ? "true" : "false")
+                + ", revision=" + std::to_string(revision)
+                + ", size=" + std::to_string(width) + "x" + std::to_string(height));
 
     if (!desired_.window) {
         changed_.wait(lock, [this, revision] {
@@ -109,9 +118,10 @@ void RenderThread::resize(int width, int height) noexcept {
 
     desired_.width = width;
     desired_.height = height;
-
-    ++desired_.revision;
+    const auto revision = ++desired_.revision;
     changed_.notify_all();
+    recordEvent("SURFACE_SIZE: " + std::to_string(width) + "x"
+                + std::to_string(height) + ", revision=" + std::to_string(revision));
 }
 
 void RenderThread::setResumed(bool resumed) noexcept {
@@ -134,6 +144,8 @@ void RenderThread::setResumed(bool resumed) noexcept {
 
     const auto revision = ++desired_.revision;
     changed_.notify_all();
+    recordEvent(std::string("ACTIVITY_RESUMED: ") + (resumed ? "true" : "false")
+                + ", revision=" + std::to_string(revision));
 
     if (!resumed) {
         changed_.wait(lock, [this, revision] {
@@ -259,6 +271,13 @@ void RenderThread::run() noexcept {
             state = desired_;
             observedRevision = state.revision;
         }
+
+        recordEvent("STATE_CHECK: revision=" + std::to_string(state.revision)
+                    + ", window=" + (state.window ? std::string("true") : std::string("false"))
+                    + ", resumed=" + (state.resumed ? std::string("true") : std::string("false"))
+                    + ", size=" + std::to_string(state.width) + "x"
+                    + std::to_string(state.height)
+                    + ", canRender=" + (state.canRender() ? std::string("true") : std::string("false")));
 
         if (!state.canRender() ||
             state.graphicsGeneration != graphicsGeneration) {
