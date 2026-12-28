@@ -8,6 +8,7 @@
 #include <android/log.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstddef>
@@ -16,8 +17,11 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <sstream>
 #include <string>
+#include <thread>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -260,18 +264,21 @@ private:
 };
 
 std::size_t animationBoneCoverage(
-    const assets::ModelResource& model,
+    const std::vector<assets::ModelPivot>& pivots,
     const assets::AnimationResource& animation) {
 
+    std::unordered_set<std::string> trackNames;
+    trackNames.reserve(animation.tracks.size());
+    for (const auto& track : animation.tracks) {
+        if (!track.boneName.empty()) {
+            trackNames.insert(lowerText(track.boneName));
+        }
+    }
+
     std::size_t matched = 0;
-    for (const auto& pivot : model.pivots) {
-        if (pivot.name.empty()) continue;
-        const std::string wanted = lowerText(pivot.name);
-        for (const auto& track : animation.tracks) {
-            if (lowerText(track.boneName) == wanted) {
-                ++matched;
-                break;
-            }
+    for (const auto& pivot : pivots) {
+        if (!pivot.name.empty() && trackNames.count(lowerText(pivot.name)) != 0) {
+            ++matched;
         }
     }
     return matched;
@@ -280,10 +287,11 @@ std::size_t animationBoneCoverage(
 bool loadSharedAnimation(
     const assets::GameData& data,
     const assets::NazArchive& archive,
-    const assets::ModelResource& model,
+    const std::vector<assets::ModelPivot>& pivots,
     assets::AnimationResource& output,
     std::string& diagnostics,
-    const std::function<void(const char*)>& progress) noexcept {
+    const std::function<void(const char*)>& progress,
+    const std::atomic<bool>* stopRequested) noexcept {
 
     diagnostics.clear();
     output = {};
@@ -300,12 +308,22 @@ bool loadSharedAnimation(
         std::string firstFailureAsset;
         std::uint64_t firstFailureOffset = 0;
         std::string bestTrackNames;
+        const std::size_t namedPivotCount = static_cast<std::size_t>(
+            std::count_if(pivots.begin(), pivots.end(),
+                [](const assets::ModelPivot& pivot) {
+                    return !pivot.name.empty();
+                }));
+        bool fullCoverageFound = false;
 
         // AnimationAsset records live in the MAIN info buffer itself.
         // Their keyframe block is addressed by the record's +0x5C self-relative
         // pointer; it is not a standalone payload in the MAIN data table.
         std::size_t scannedMains = 0;
         for (const auto& entry : archive.entries()) {
+            if (stopRequested && stopRequested->load(std::memory_order_relaxed)) {
+                diagnostics = "Animation scan cancelled";
+                return false;
+            }
             const std::string path = lowerText(entry.path);
             if (path.size() < 5
                 || path.compare(path.size() - 5, 5, ".main") != 0) {
@@ -332,6 +350,10 @@ bool loadSharedAnimation(
 
             std::size_t scannedAnimationAssets = 0;
             for (const auto& asset : *descriptors) {
+                if (stopRequested && stopRequested->load(std::memory_order_relaxed)) {
+                    diagnostics = "Animation scan cancelled";
+                    return false;
+                }
                 if (asset.type != assets::MainAssetType::animation) continue;
                 ++animationDescriptors;
                 ++scannedAnimationAssets;
@@ -354,9 +376,11 @@ bool loadSharedAnimation(
                 }
 
                 ++decodedAnimations;
-                if (progress) progress("ANIMATION_RESOURCE_DECODE_OK");
+                if (progress && (decodedAnimations == 1 || decodedAnimations % 8 == 0)) {
+                    progress("ANIMATION_RESOURCE_DECODE_OK");
+                }
                 const std::size_t coverage =
-                    animationBoneCoverage(model, candidate);
+                    animationBoneCoverage(pivots, candidate);
                 if (coverage > bestCoverage
                     || (coverage == bestCoverage
                         && candidate.frameCount > best.frameCount)) {
@@ -370,7 +394,16 @@ bool loadSharedAnimation(
                     }
                     best = std::move(candidate);
                 }
+                // A complete named-bone match is the maximum possible result.
+                // Keep the first full match and skip decoding unrelated clips.
+                if (namedPivotCount > 0 && bestCoverage == namedPivotCount) {
+                    fullCoverageFound = true;
+                    if (progress) progress("ANIMATION_SCAN_FULL_BONE_MATCH");
+                    break;
+                }
+                if (decodedAnimations % 8 == 0) std::this_thread::yield();
             }
+            if (fullCoverageFound) break;
         }
 
         if (progress) progress("ANIMATION_SCAN_COMPLETE");
@@ -393,8 +426,8 @@ bool loadSharedAnimation(
                        << firstFailureOffset << std::dec;
             }
             report << "\nModel bone names:";
-            for (std::size_t i = 0; i < model.pivots.size(); ++i) {
-                report << (i == 0 ? " " : " | ") << model.pivots[i].name;
+            for (std::size_t i = 0; i < pivots.size(); ++i) {
+                report << (i == 0 ? " " : " | ") << pivots[i].name;
             }
             report << "\nMAIN files: " << mainFiles;
             diagnostics = report.str();
@@ -406,10 +439,7 @@ bool loadSharedAnimation(
                << "\nFrames: " << output.frameCount
                << "\nChannels: " << output.tracks.size()
                << "\nMapped bones: " << bestCoverage
-               << "/" << std::count_if(model.pivots.begin(), model.pivots.end(),
-                    [](const assets::ModelPivot& pivot) {
-                        return !pivot.name.empty();
-                    })
+               << "/" << namedPivotCount
                << "\nChannel names: " << bestTrackNames
                << "\nMAIN files: " << mainFiles;
         diagnostics = report.str();
@@ -763,8 +793,7 @@ bool loadFirstModel(
     const assets::GameData& data,
     assets::ModelResource& output,
     std::vector<assets::RgbaImage>& textures,
-    assets::AnimationResource& animation,
-    std::string& animationDiagnostics,
+    std::unique_ptr<assets::NazArchive>& archiveOutput,
     const std::function<void(const char*)>& progress) noexcept {
 
     try {
@@ -855,12 +884,8 @@ bool loadFirstModel(
                 bindMeshTexturesByAssetReference(candidate, *descriptors);
 
                 output = std::move(candidate);
-
-                if (progress) progress("ANIMATION_SCAN_BEGIN");
-                const bool hasAnimation = loadSharedAnimation(
-                    data, *archive.value, output, animation, animationDiagnostics,
-                    progress);
-                if (progress) progress(hasAnimation ? "ANIMATION_SCAN_OK" : "ANIMATION_SCAN_NO_MATCH");
+                archiveOutput = std::move(archive.value);
+                if (progress) progress("ANIMATION_SCAN_DEFERRED_TO_BACKGROUND");
                 __android_log_print(
                     ANDROID_LOG_INFO, kTag,
                     "Loaded model %s: pivots=%zu meshes=%zu textures=%zu",
@@ -868,11 +893,6 @@ bool loadFirstModel(
                     output.pivots.size(),
                     output.meshes.size(),
                     output.textures.size());
-                __android_log_print(
-                    hasAnimation ? ANDROID_LOG_INFO : ANDROID_LOG_WARN,
-                    kTag, "ANIMATION: %s",
-                    hasAnimation ? animationDiagnostics.c_str()
-                                 : animationDiagnostics.c_str());
 
                 return true;
             }
@@ -1047,7 +1067,10 @@ public:
         Vec3 modelCenter,
         Vec3 modelExtent,
         float modelScale,
-        std::string animationDiagnostics)
+        std::string animationDiagnostics,
+        const assets::GameData& data,
+        std::unique_ptr<assets::NazArchive> animationArchive,
+        std::function<void(const char*)> progress)
         : meshes_(std::move(meshes)),
           meshExtents_(std::move(meshExtents)),
           textures_(std::move(textures)),
@@ -1065,20 +1088,13 @@ public:
         if (!buildBindPose(pivots_, bindLocal_, bindWorld_)) {
             bindPoseValid_ = false;
         }
-        boneTracks_.assign(pivots_.size(), nullptr);
-        for (const auto& track : animation_.tracks) {
-            if (track.positions.empty() && track.rotations.empty()) continue;
-            const auto trackName = lowerText(track.boneName);
-            for (std::size_t i = 0; i < pivots_.size(); ++i) {
-                if (!pivots_[i].name.empty()
-                    && lowerText(pivots_[i].name) == trackName
-                    && boneTracks_[i] == nullptr) {
-                    boneTracks_[i] = &track;
-                    ++mappedBoneCount_;
-                    break;
-                }
-            }
-        }
+        rebuildBoneTracks();
+        startAnimationScan(data, std::move(animationArchive), std::move(progress));
+    }
+
+    ~ModelPreviewEngine() override {
+        stopAnimationScan_.store(true, std::memory_order_relaxed);
+        if (animationWorker_.joinable()) animationWorker_.join();
     }
 
     void setProceduralAnimation(bool enabled) noexcept override {
@@ -1519,6 +1535,7 @@ public:
     }
 
     void render(FrameTime time) noexcept override {
+        installPendingAnimation();
         glClearColor(0.035F, 0.045F, 0.065F, 1.0F);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
@@ -1566,6 +1583,102 @@ public:
     }
 
 private:
+    void rebuildBoneTracks() {
+        boneTracks_.assign(pivots_.size(), nullptr);
+        mappedBoneCount_ = 0;
+        for (const auto& track : animation_.tracks) {
+            if (track.positions.empty() && track.rotations.empty()) continue;
+            const auto trackName = lowerText(track.boneName);
+            for (std::size_t i = 0; i < pivots_.size(); ++i) {
+                if (!pivots_[i].name.empty()
+                    && lowerText(pivots_[i].name) == trackName
+                    && boneTracks_[i] == nullptr) {
+                    boneTracks_[i] = &track;
+                    ++mappedBoneCount_;
+                    break;
+                }
+            }
+        }
+    }
+
+    void startAnimationScan(
+        const assets::GameData& data,
+        std::unique_ptr<assets::NazArchive> archive,
+        std::function<void(const char*)> progress) noexcept {
+        if (!archive) {
+            animationDiagnostics_ = "Background animation scan skipped: NAZ archive unavailable";
+            return;
+        }
+
+        try {
+            animationWorker_ = std::thread(
+                [this, dataPtr = &data, archive = std::move(archive),
+                 progress = std::move(progress)]() mutable {
+                    try {
+                        if (progress) progress("ANIMATION_SCAN_BACKGROUND_BEGIN");
+                        assets::AnimationResource scannedAnimation;
+                        std::string scanDiagnostics;
+                        const bool found = loadSharedAnimation(
+                            *dataPtr, *archive, pivots_, scannedAnimation,
+                            scanDiagnostics, progress, &stopAnimationScan_);
+                        if (stopAnimationScan_.load(std::memory_order_relaxed)) return;
+                        if (progress) {
+                            progress(found ? "ANIMATION_SCAN_BACKGROUND_MATCH"
+                                           : "ANIMATION_SCAN_BACKGROUND_NO_MATCH");
+                        }
+
+                        std::lock_guard<std::mutex> lock(animationResultMutex_);
+                        pendingAnimation_ = std::move(scannedAnimation);
+                        pendingAnimationDiagnostics_ = std::move(scanDiagnostics);
+                        pendingAnimationReady_ = true;
+                    } catch (...) {
+                        try {
+                            std::lock_guard<std::mutex> lock(animationResultMutex_);
+                            pendingAnimationDiagnostics_ =
+                                "Background animation scan failed unexpectedly";
+                            pendingAnimationReady_ = true;
+                        } catch (...) {
+                        }
+                    }
+                });
+            if (progress) progress("ANIMATION_SCAN_WORKER_STARTED");
+        } catch (...) {
+            animationDiagnostics_ =
+                "Background animation scan could not start; bind pose remains available";
+            if (progress) progress("ANIMATION_SCAN_WORKER_START_FAILED");
+        }
+    }
+
+    void installPendingAnimation() noexcept {
+        assets::AnimationResource completedAnimation;
+        std::string completedDiagnostics;
+        {
+            std::lock_guard<std::mutex> lock(animationResultMutex_);
+            if (!pendingAnimationReady_) return;
+            completedAnimation = std::move(pendingAnimation_);
+            completedDiagnostics = std::move(pendingAnimationDiagnostics_);
+            pendingAnimationReady_ = false;
+        }
+
+        try {
+            animation_ = std::move(completedAnimation);
+            animationDiagnostics_ = std::move(completedDiagnostics);
+            rebuildBoneTracks();
+            if (!diagnostics_.empty() && !animationDiagnostics_.empty()) {
+                diagnostics_ += "\n\nBACKGROUND ANIMATION RESULT\n";
+                diagnostics_ += animationDiagnostics_;
+            }
+            __android_log_print(
+                animation_.frameCount > 0 ? ANDROID_LOG_INFO : ANDROID_LOG_WARN,
+                kTag, "Background animation result: %s",
+                animationDiagnostics_.c_str());
+        } catch (...) {
+            __android_log_print(
+                ANDROID_LOG_WARN, kTag,
+                "Could not install background animation result");
+        }
+    }
+
     static Quat slerp(Quat a, Quat b, float t) noexcept {
         a = normalize(a);
         b = normalize(b);
@@ -1980,6 +2093,12 @@ private:
     bool bindPoseValid_ = true;
     std::string animationDiagnostics_;
     std::string diagnostics_;
+    std::atomic<bool> stopAnimationScan_{false};
+    std::mutex animationResultMutex_;
+    std::thread animationWorker_;
+    assets::AnimationResource pendingAnimation_;
+    std::string pendingAnimationDiagnostics_;
+    bool pendingAnimationReady_ = false;
 
     std::vector<GpuMesh> gpuMeshes_;
     std::vector<GLuint> gpuTextures_;
@@ -2021,11 +2140,13 @@ std::unique_ptr<Engine> createEngine(
         assets::ModelResource model;
         assets::AnimationResource animation;
         std::vector<assets::RgbaImage> textures;
-        std::string animationDiagnostics;
+        std::unique_ptr<assets::NazArchive> animationArchive;
+        std::string animationDiagnostics =
+            "Original animation scan is running in the background";
 
         if (progress) progress("MODEL_LOADING_BEGIN");
         if (!loadFirstModel(
-                data, model, textures, animation, animationDiagnostics, progress)) {
+                data, model, textures, animationArchive, progress)) {
             if (progress) progress("MODEL_LOADING_FAILED_FALLBACK");
             return std::make_unique<FallbackEngine>();
         }
@@ -2062,7 +2183,10 @@ std::unique_ptr<Engine> createEngine(
             modelCenter,
             modelExtent,
             modelScale,
-            std::move(animationDiagnostics));
+            std::move(animationDiagnostics),
+            data,
+            std::move(animationArchive),
+            progress);
 
     } catch (const std::exception& error) {
         __android_log_print(
