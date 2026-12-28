@@ -455,6 +455,7 @@ bool prepareGeometry(
     const assets::ModelResource& model,
     std::vector<CpuMesh>& output,
     Vec3& modelCenter,
+    Vec3& modelExtent,
     float& modelScale) {
 
     if (model.pivots.empty() || model.meshes.empty()) return false;
@@ -539,6 +540,7 @@ bool prepareGeometry(
 
     modelCenter = mul(add(minimum, maximum), 0.5F);
     const Vec3 extent = sub(maximum, minimum);
+    modelExtent = extent;
     const float largest = std::max({extent.x, extent.y, extent.z});
     if (!std::isfinite(largest) || largest < 0.000001F) return false;
 
@@ -997,6 +999,7 @@ public:
         std::vector<assets::ModelPivot> pivots,
         assets::AnimationResource animation,
         Vec3 modelCenter,
+        Vec3 modelExtent,
         float modelScale,
         std::string animationDiagnostics)
         : meshes_(std::move(meshes)),
@@ -1005,6 +1008,7 @@ public:
           pivots_(std::move(pivots)),
           animation_(std::move(animation)),
           modelCenter_(modelCenter),
+          modelExtent_(modelExtent),
           modelScale_(modelScale),
           animationDiagnostics_(std::move(animationDiagnostics)) {
         for (const auto& pivot : pivots_) {
@@ -1368,7 +1372,18 @@ public:
 
         std::ostringstream report;
 
+        const float largestExtent = std::max({
+            modelExtent_.x, modelExtent_.y, modelExtent_.z});
         report << "RENDERING"
+               << "\nMODEL BOUNDS"
+               << "\nRaw size XYZ: " << modelExtent_.x << ", "
+               << modelExtent_.y << ", " << modelExtent_.z
+               << "\nNormalized size XYZ: "
+               << (largestExtent > 0.0F ? modelExtent_.x / largestExtent : 0.0F)
+               << ", "
+               << (largestExtent > 0.0F ? modelExtent_.y / largestExtent : 0.0F)
+               << ", "
+               << (largestExtent > 0.0F ? modelExtent_.z / largestExtent : 0.0F)
                << "\nMODEL TEXTURES"
                << "\nNames: " << textureNames_.size()
                << "\nDecoded: " << decodedTextures
@@ -1813,6 +1828,7 @@ private:
     std::vector<Transform> skinMatricesScratch_;
     std::vector<const assets::AnimationTrack*> boneTracks_;
     Vec3 modelCenter_{};
+    Vec3 modelExtent_{};
     float modelScale_ = 1.0F;
     std::size_t mappedBoneCount_ = 0;
     std::size_t proceduralBoneCount_ = 0;
@@ -1869,9 +1885,10 @@ std::unique_ptr<Engine> createEngine(
 
         std::vector<CpuMesh> geometry;
         Vec3 modelCenter{};
+        Vec3 modelExtent{};
         float modelScale = 1.0F;
 
-        if (!prepareGeometry(model, geometry, modelCenter, modelScale)) {
+        if (!prepareGeometry(model, geometry, modelCenter, modelExtent, modelScale)) {
             __android_log_print(
                 ANDROID_LOG_ERROR, kTag,
                 "Could not prepare model geometry");
@@ -1890,6 +1907,7 @@ std::unique_ptr<Engine> createEngine(
             std::move(model.pivots),
             std::move(animation),
             modelCenter,
+            modelExtent,
             modelScale,
             std::move(animationDiagnostics));
 
