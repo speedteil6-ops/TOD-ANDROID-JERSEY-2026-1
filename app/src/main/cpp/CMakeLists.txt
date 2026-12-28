@@ -9,6 +9,7 @@ add_subdirectory(assets)
 
 add_library(tod_android SHARED
     engine/smoke_engine.cpp
+    engine/gles_mesh_buffer.cpp
     platform/egl_session.cpp
     platform/jni_bridge.cpp
     platform/render_thread.cpp
