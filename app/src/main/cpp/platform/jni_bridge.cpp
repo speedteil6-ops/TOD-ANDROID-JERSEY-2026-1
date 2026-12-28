@@ -96,6 +96,8 @@ Java_dev_todjersey_android_MainActivity_nativeValidateNaz(
         std::array<std::uint64_t, 11> typeCounts{};
         std::ostringstream catalog;
         std::ostringstream fragmentInspector;
+        std::ostringstream cutsceneCandidates;
+        std::size_t cutsceneCandidateCount = 0;
         std::ostringstream levelFiles;
         std::size_t catalogLines = 0;
         std::size_t fragmentDumpCount = 0;
@@ -109,6 +111,18 @@ Java_dev_todjersey_android_MainActivity_nativeValidateNaz(
         tod::assets::TodMainDecoder decoder;
 
         constexpr std::size_t kMaxLevelFiles = 80;
+        // Index standalone movie/cutscene containers without assuming they are playable.
+        for (const auto& entry : loaded.value->entries()) {
+            if (endsWithInsensitive(entry.path, ".cutscene")
+                || endsWithInsensitive(entry.path, ".bik")
+                || endsWithInsensitive(entry.path, ".wmv")) {
+                ++cutsceneCandidateCount;
+                if (cutsceneCandidateCount <= 80) {
+                    cutsceneCandidates << "NAZ FILE | " << entry.path
+                        << " | size=" << entry.data.size << "\n";
+                }
+            }
+        }
         for (const auto& entry : loaded.value->entries()) {
             const bool levelFile = endsWithInsensitive(entry.path, ".map")
                 || endsWithInsensitive(entry.path, ".submap")
@@ -163,6 +177,30 @@ Java_dev_todjersey_android_MainActivity_nativeValidateNaz(
                     || (asset.type == tod::assets::MainAssetType::streamedSoundInfo
                         && worldOrSceneName);
 
+                const bool cutsceneRelatedName =
+                    lowerName.find("cutsequence") != std::string::npos
+                    || lowerName.find("cutscene") != std::string::npos
+                    || lowerName.find("_movie") != std::string::npos
+                    || lowerName.find("intro") != std::string::npos
+                    || lowerName.find("attractmode") != std::string::npos;
+                if (cutsceneRelatedName
+                    && (asset.type == tod::assets::MainAssetType::fragment
+                        || asset.type == tod::assets::MainAssetType::movie
+                        || asset.type == tod::assets::MainAssetType::cutscene)) {
+                    ++cutsceneCandidateCount;
+                    if (cutsceneCandidateCount <= 120) {
+                        auto candidatePayload = main->openPayload(assetIndex);
+                        cutsceneCandidates << "MAIN RESOURCE | " << entry.path
+                            << " | type=" << typeNames[type]
+                            << " | " << asset.name
+                            << " | payload=" << assetIndex
+                            << " | bytes=" << (candidatePayload ? candidatePayload->size() : 0)
+                            << " | header=";
+                        appendHexBytes(cutsceneCandidates, candidatePayload.get(), 0, 32);
+                        cutsceneCandidates << "\n";
+                    }
+                }
+
                 // Bounded raw samples only: no undocumented fragment layout is assumed.
                 if (isSharedMain && asset.type == tod::assets::MainAssetType::fragment
                     && fragmentDumpCount < 24) {
@@ -196,6 +234,10 @@ Java_dev_todjersey_android_MainActivity_nativeValidateNaz(
             << "\n\nRESOURCE TYPE COUNTS:";
         for (std::size_t i = 0; i < typeCounts.size(); ++i)
             out << "\n" << typeNames[i] << ": " << typeCounts[i];
+        out << "\n\nCUTSCENE RESOURCE CANDIDATES (" << cutsceneCandidateCount
+            << "; bounded index, not playback validation):\n"
+            << (cutsceneCandidates.tellp() > 0 ? cutsceneCandidates.str()
+                                               : "No standalone movie/cutscene files or named MAIN candidates found");
         if (levelFileCount)
             out << "\n\nLEVEL / MISSION FILES (" << levelFileCount
                 << "):\n" << levelFiles.str();
