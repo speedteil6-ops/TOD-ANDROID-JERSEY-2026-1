@@ -34,6 +34,7 @@ public final class MainActivity extends Activity
         implements SurfaceHolder.Callback {
 
     private static final int PICK_NAZ = 4102;
+    private static final int PICK_BIK = 4105;
     private static final int SAVE_DIAGNOSTICS = 4103;
     private static final int SAVE_ENGINE_REPORT = 4104;
 
@@ -41,6 +42,7 @@ public final class MainActivity extends Activity
     private TextView status;
     private TextView rendererStatus;
     private Button importButton;
+    private Button binkImportButton;
     private Button diagnosticsButton;
     private Button exportButton;
     private Button loadButton;
@@ -160,7 +162,13 @@ public final class MainActivity extends Activity
         topBar.addView(exportButton, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
 
+        binkImportButton = new Button(this);
+        binkImportButton.setText("Импорт BIK");
+        topBar.addView(binkImportButton, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+
         styleTopButton(importButton);
+        styleTopButton(binkImportButton);
         styleTopButton(diagnosticsButton);
         styleTopButton(exportButton);
 
@@ -281,7 +289,9 @@ public final class MainActivity extends Activity
         setContentView(root);
 
         importButton.setEnabled(nativeLoaded);
+        binkImportButton.setEnabled(nativeLoaded);
         importButton.setOnClickListener(v -> chooseNaz());
+        binkImportButton.setOnClickListener(v -> chooseBink());
         diagnosticsButton.setOnClickListener(v -> toggleDiagnostics());
         exportButton.setOnClickListener(v -> exportDiagnostics());
 
@@ -436,6 +446,117 @@ public final class MainActivity extends Activity
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
         startActivityForResult(intent, PICK_NAZ);
+    }
+
+    private void chooseBink() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        startActivityForResult(intent, PICK_BIK);
+    }
+
+    private void importBinkMovie(Uri uri) {
+        binkImportButton.setEnabled(false);
+        status.setText("Проверка и копирование оригинального Bink-видео...");
+        showDiagnosticsOnError();
+
+        ioExecutor.execute(() -> {
+            String result;
+            File directory = new File(getFilesDir(), "game-data/cutscene");
+            File temporary = new File(directory, "intro_vignette_pc_lores.bik.part");
+            File destination = new File(directory, "intro_vignette_pc_lores.bik");
+
+            try {
+                if (!directory.isDirectory() && !directory.mkdirs()) {
+                    throw new Exception("Cannot create cutscene directory");
+                }
+
+                long copied = 0;
+                byte[] header = new byte[44];
+                int headerBytes = 0;
+                try (InputStream input = getContentResolver().openInputStream(uri);
+                     FileOutputStream output = new FileOutputStream(temporary, false)) {
+                    if (input == null) throw new Exception("Cannot open selected video");
+                    byte[] buffer = new byte[256 * 1024];
+                    int count;
+                    while ((count = input.read(buffer)) != -1) {
+                        if (headerBytes < header.length) {
+                            int take = Math.min(count, header.length - headerBytes);
+                            System.arraycopy(buffer, 0, header, headerBytes, take);
+                            headerBytes += take;
+                        }
+                        output.write(buffer, 0, count);
+                        copied += count;
+                    }
+                    output.getFD().sync();
+                }
+
+                if (copied < 44 || headerBytes < 44) {
+                    throw new Exception("Bink file is too small or has a truncated header");
+                }
+                String signature = new String(header, 0, 4, "US-ASCII");
+                boolean bink1 = signature.startsWith("BIK");
+                boolean bink2 = signature.startsWith("KB2");
+                if (!bink1 && !bink2) {
+                    throw new Exception("Unsupported video signature: " + signature
+                            + " (expected BIK* or KB2*)");
+                }
+
+                long declaredSize = littleEndianU32(header, 4) + 8L;
+                long frames = littleEndianU32(header, 8);
+                long width = littleEndianU32(header, 20);
+                long height = littleEndianU32(header, 24);
+                long fpsNumerator = littleEndianU32(header, 28);
+                long fpsDenominator = littleEndianU32(header, 32);
+                if (frames == 0 || width == 0 || height == 0
+                        || width > 7680 || height > 4800
+                        || fpsNumerator == 0 || fpsDenominator == 0
+                        || declaredSize > copied || declaredSize < 44) {
+                    throw new Exception("Bink header values are invalid or inconsistent");
+                }
+
+                File backup = new File(directory, "intro_vignette_pc_lores.bik.previous");
+                if (backup.exists() && !backup.delete()) {
+                    throw new Exception("Cannot remove previous video backup");
+                }
+                boolean hadPrevious = destination.exists();
+                if (hadPrevious && !destination.renameTo(backup)) {
+                    throw new Exception("Cannot preserve previous intro video");
+                }
+                if (!temporary.renameTo(destination)) {
+                    if (hadPrevious) backup.renameTo(destination);
+                    throw new Exception("Cannot finalize imported Bink video");
+                }
+                if (backup.exists()) backup.delete();
+
+                result = "Оригинальное видео импортировано и проверено."
+                        + "\nФормат: " + (bink1 ? "Bink 1 (" : "Bink 2 (")
+                        + signature + ")"
+                        + "\nРазмер: " + copied + " байт"
+                        + "\nКадры: " + frames
+                        + "\nРазрешение: " + width + "x" + height
+                        + "\nЧастота: " + fpsNumerator + "/" + fpsDenominator + " fps"
+                        + "\nПуть: game-data/cutscene/intro_vignette_pc_lores.bik";
+            } catch (Exception error) {
+                result = "Импорт Bink не выполнен:\n" + error.getMessage();
+            } finally {
+                temporary.delete();
+            }
+
+            final String message = result;
+            runOnUiThread(() -> {
+                status.setText(message);
+                binkImportButton.setEnabled(true);
+                showDiagnosticsOnError();
+            });
+        });
+    }
+
+    private static long littleEndianU32(byte[] data, int offset) {
+        return ((long) data[offset] & 0xffL)
+                | (((long) data[offset + 1] & 0xffL) << 8)
+                | (((long) data[offset + 2] & 0xffL) << 16)
+                | (((long) data[offset + 3] & 0xffL) << 24);
     }
 
     private void exportDiagnostics() {
@@ -671,6 +792,14 @@ public final class MainActivity extends Activity
             } else if (requestCode == SAVE_ENGINE_REPORT) {
                 runOnUiThread(() -> engineReportButton.setEnabled(true));
             }
+            return;
+        }
+
+        if (requestCode == PICK_BIK) {
+            if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+                return;
+            }
+            importBinkMovie(data.getData());
             return;
         }
 
