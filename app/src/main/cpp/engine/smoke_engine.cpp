@@ -1432,10 +1432,10 @@ public:
 
         if (!program_) return;
 
-        const float angle = static_cast<float>(
-            std::fmod(
-                time.elapsedSeconds * 0.35,
-                6.28318530718));
+        // Keep the preview camera/model orientation stable. Character
+        // motion must come from the original Kapow skeleton animation,
+        // not from rotating the entire model around the vertical axis.
+        constexpr float angle = 0.0F;
 
         updateDynamicBuffers(time.elapsedSeconds);
         glUseProgram(program_);
