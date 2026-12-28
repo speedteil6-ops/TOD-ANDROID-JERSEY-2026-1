@@ -179,13 +179,18 @@ Java_dev_todjersey_android_MainActivity_nativeValidateNaz(
                     || (asset.type == tod::assets::MainAssetType::streamedSoundInfo
                         && worldOrSceneName);
 
+                const bool sceneNamedResource =
+                    lowerName.find("cutsequence") != std::string::npos
+                    || lowerName.find("cutscene") != std::string::npos
+                    || lowerName.find("_movie") != std::string::npos
+                    || lowerName.find("intro") != std::string::npos
+                    || lowerName.find("attractmode") != std::string::npos;
                 const bool cutsceneDependencyType =
                     asset.type == tod::assets::MainAssetType::fragment
                     || asset.type == tod::assets::MainAssetType::movie
-                    || asset.type == tod::assets::MainAssetType::cutscene
-                    || asset.type == tod::assets::MainAssetType::sound
-                    || asset.type == tod::assets::MainAssetType::streamedSoundInfo;
-                if (cutsceneDependencyType && cutsceneDependencyCount < 240) {
+                    || asset.type == tod::assets::MainAssetType::cutscene;
+                if ((cutsceneDependencyType || sceneNamedResource)
+                    && cutsceneDependencyCount < 240) {
                     auto dependencyPayload = main->openPayload(assetIndex);
                     cutsceneDependencyIndex << typeNames[type] << " | " << entry.path
                         << " | " << asset.name
