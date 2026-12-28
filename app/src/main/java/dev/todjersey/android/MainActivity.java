@@ -284,6 +284,21 @@ public final class MainActivity extends Activity
         importButton.setOnClickListener(v -> chooseNaz());
         diagnosticsButton.setOnClickListener(v -> toggleDiagnostics());
         exportButton.setOnClickListener(v -> exportDiagnostics());
+
+        // App updates preserve internal files. Reuse an already imported archive
+        // so users never need to upload/copy the large blocks.naz again.
+        mainHandler.postDelayed(() -> {
+            File directory = new File(getFilesDir(), "game-data");
+            File archive = new File(directory, "blocks.naz");
+            if (nativeLoaded && nativeHandle == 0 && archive.isFile()
+                    && archive.length() > 0) {
+                status.setText("Найден ранее импортированный blocks.naz. Повторный импорт не нужен.");
+                startRenderer(directory);
+                scanResourceCatalogInBackground(directory);
+            } else if (!archive.isFile()) {
+                status.setText("Архив blocks.naz не найден в памяти приложения. Повторный импорт потребуется только если архив действительно отсутствует.");
+            }
+        }, 700);
     }
 
     private void toggleLoadTest() {
