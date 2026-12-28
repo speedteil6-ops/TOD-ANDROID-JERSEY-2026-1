@@ -70,12 +70,14 @@ bool resolveRelative(
     if (!readI32(reader, field, relative)) {
         return false;
     }
-
-    if (relative >= -3 && relative <= 3) {
-        target = 0;
-        return true;
-    }
-
+// Match Kapow's RelOffs rule: only aligned values 0..3 are null.
+// Negative signed offsets are valid relative pointers and must be resolved.
+if ((static_cast<std::uint32_t>(relative) & ~std::uint32_t{3}) == 0U) {
+    target = 0;
+    return true;
+}
+ 
+    
     std::uint64_t absolute = 0;
     if (relative < 0) {
         const auto distance = static_cast<std::uint64_t>(
