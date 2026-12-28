@@ -1496,6 +1496,8 @@ public:
             }
             report << " | " << (mesh.skinned ? "SKINNED" : "RIGID");
         }
+        appendPosedBoundsDiagnostics(report);
+
         report << "\nMODEL TEXTURES"
                << "\nNames: " << textureNames_.size()
                << "\nDecoded: " << decodedTextures
@@ -1800,6 +1802,112 @@ private:
                 animatedWorldScratch_[i], inverseTransform(bindWorld_[i]));
         }
         return true;
+    }
+
+    bool calculatePosedBounds(
+        const CpuMesh& source, Vec3& minimum, Vec3& maximum) const noexcept {
+        const float limit = std::numeric_limits<float>::max();
+        minimum = {limit, limit, limit};
+        maximum = {-limit, -limit, -limit};
+        bool found = false;
+
+        for (std::size_t vertexIndex = 0;
+             vertexIndex < source.vertices.size(); ++vertexIndex) {
+            const auto& vertex = source.vertices[vertexIndex];
+            Vec3 position{};
+            float totalWeight = 0.0F;
+
+            if (source.skinned && vertexIndex < source.skin.size()) {
+                const auto& weights = source.skin[vertexIndex];
+                const auto influenceCount = std::min<std::size_t>(
+                    weights.influenceCount, 4);
+                for (std::size_t influence = 0;
+                     influence < influenceCount; ++influence) {
+                    const auto joint = weights.joints[influence];
+                    const float weight = weights.weights[influence];
+                    if (joint >= skinMatricesScratch_.size()
+                        || !std::isfinite(weight) || weight <= 0.0F) {
+                        continue;
+                    }
+                    position = add(position, mul(
+                        transformPoint(skinMatricesScratch_[joint],
+                                       vertex.position), weight));
+                    totalWeight += weight;
+                }
+            }
+
+            if (totalWeight > 1.0e-6F) {
+                position = mul(position, 1.0F / totalWeight);
+            } else if (!animatedWorldScratch_.empty()) {
+                const auto pivot = std::min<std::size_t>(
+                    source.pivotIndex, animatedWorldScratch_.size() - 1);
+                position = transformPoint(
+                    animatedWorldScratch_[pivot], vertex.position);
+            } else {
+                position = vertex.position;
+            }
+
+            if (!std::isfinite(position.x) || !std::isfinite(position.y)
+                || !std::isfinite(position.z)) {
+                continue;
+            }
+
+            minimum.x = std::min(minimum.x, position.x);
+            minimum.y = std::min(minimum.y, position.y);
+            minimum.z = std::min(minimum.z, position.z);
+            maximum.x = std::max(maximum.x, position.x);
+            maximum.y = std::max(maximum.y, position.y);
+            maximum.z = std::max(maximum.z, position.z);
+            found = true;
+        }
+        return found;
+    }
+
+    void appendPosedBoundsDiagnostics(std::ostringstream& report) {
+        report << "\nPOSED MESH BOUNDS (original animation samples)";
+        if (animation_.frameCount == 0 || mappedBoneCount_ < 4) {
+            report << "\nUnavailable: no usable original animation";
+            return;
+        }
+
+        const double fps = animation_.frameRate > 0.0F
+            ? static_cast<double>(animation_.frameRate) : 30.0;
+        std::size_t previousFrame = std::numeric_limits<std::size_t>::max();
+        for (std::size_t sample = 0; sample < 4; ++sample) {
+            const std::size_t frame =
+                (static_cast<std::size_t>(animation_.frameCount) - 1U)
+                * sample / 3U;
+            if (frame == previousFrame) continue;
+            previousFrame = frame;
+
+            if (!buildPose(static_cast<double>(frame) / fps)) {
+                report << "\nFrame " << frame << ": POSE BUILD FAILED";
+                continue;
+            }
+
+            report << "\nFrame " << frame << "/" << animation_.frameCount;
+            for (std::size_t meshIndex = 0;
+                 meshIndex < meshes_.size(); ++meshIndex) {
+                Vec3 minimum{};
+                Vec3 maximum{};
+                if (!calculatePosedBounds(
+                        meshes_[meshIndex], minimum, maximum)) {
+                    report << "\nM" << meshIndex << ": NO VALID VERTICES";
+                    continue;
+                }
+                const Vec3 extent = sub(maximum, minimum);
+                report << "\nM" << meshIndex << " XYZ: "
+                       << extent.x << ", " << extent.y << ", " << extent.z
+                       << " | min: " << minimum.x << ", " << minimum.y
+                       << ", " << minimum.z
+                       << " | max: " << maximum.x << ", " << maximum.y
+                       << ", " << maximum.z;
+            }
+        }
+
+        if (!buildPose(0.0)) {
+            report << "\nWARNING: could not restore frame-zero pose";
+        }
     }
 
     void buildGpuVertices(
