@@ -53,12 +53,14 @@ private:
 
     void run() noexcept;
     void setStatus(const char* value);
+    void recordEvent(const std::string& value) noexcept;
 
     std::string gameDataPath_;
     assets::GameData data_;
     std::unique_ptr<Engine> engine_;
 
     mutable std::mutex mutex_;
+    std::mutex logMutex_;
     std::condition_variable changed_;
 
     State desired_;
