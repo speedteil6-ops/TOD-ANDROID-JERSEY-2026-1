@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <memory>
 
 namespace tod::assets {
@@ -37,6 +38,7 @@ public:
 };
 
 std::unique_ptr<Engine> createEngine(
-    const assets::GameData& data);
+    const assets::GameData& data,
+    const std::function<void(const char*)>& progress);
 
 } // namespace tod
