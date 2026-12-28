@@ -1317,7 +1317,16 @@ public:
                << "\nDecoded: " << decodedTextures
                << "\nUploaded GLES: " << uploadedTextures
                << "\nMeshes: " << gpuMeshes_.size()
-               << "\nTextured meshes: " << texturedMeshes;
+               << "\nTextured meshes: " << texturedMeshes
+               << "\nSKELETAL ANIMATION"
+               << "\nAnimation frames: " << animation_.frameCount
+               << "\nMapped bones: " << mappedBoneCount_ << "/" << pivots_.size()
+               << "\nSkinned meshes: " << std::count_if(
+                    meshes_.begin(), meshes_.end(),
+                    [](const CpuMesh& mesh) { return mesh.skinned; })
+               << "\n" << (animationDiagnostics_.empty()
+                    ? "No compatible animation clip loaded"
+                    : animationDiagnostics_);
 
         for (std::size_t i = 0;
              i < textureNames_.size() && i < 12; ++i) {
@@ -1695,15 +1704,20 @@ std::unique_ptr<Engine> createEngine(
 
     try {
         assets::ModelResource model;
+        assets::AnimationResource animation;
         std::vector<assets::RgbaImage> textures;
+        std::string animationDiagnostics;
 
-        if (!loadFirstModel(data, model, textures)) {
+        if (!loadFirstModel(
+                data, model, textures, animation, animationDiagnostics)) {
             return std::make_unique<FallbackEngine>();
         }
 
         std::vector<CpuMesh> geometry;
+        Vec3 modelCenter{};
+        float modelScale = 1.0F;
 
-        if (!prepareGeometry(model, geometry)) {
+        if (!prepareGeometry(model, geometry, modelCenter, modelScale)) {
             __android_log_print(
                 ANDROID_LOG_ERROR, kTag,
                 "Could not prepare model geometry");
@@ -1712,13 +1726,18 @@ std::unique_ptr<Engine> createEngine(
 
         __android_log_print(
             ANDROID_LOG_INFO, kTag,
-            "Prepared geometry: %zu meshes; model textures: %zu",
-            geometry.size(), textures.size());
+            "Prepared geometry: %zu meshes; model textures: %zu; animation frames: %u",
+            geometry.size(), textures.size(), animation.frameCount);
 
         return std::make_unique<ModelPreviewEngine>(
             std::move(geometry),
             std::move(textures),
-            std::move(model.textures));
+            std::move(model.textures),
+            std::move(model.pivots),
+            std::move(animation),
+            modelCenter,
+            modelScale,
+            std::move(animationDiagnostics));
 
     } catch (...) {
         __android_log_print(
