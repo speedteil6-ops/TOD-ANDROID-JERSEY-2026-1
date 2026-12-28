@@ -845,27 +845,6 @@ bool loadFirstModel(
     return false;
 }
 
-GLenum primitiveToGl(
-    assets::ModelPrimitive primitive) noexcept {
-
-    switch (primitive) {
-        case assets::ModelPrimitive::triangleStrip:
-            return GL_TRIANGLE_STRIP;
-        case assets::ModelPrimitive::triangleList:
-            return GL_TRIANGLES;
-        case assets::ModelPrimitive::triangleFan:
-            return GL_TRIANGLE_FAN;
-        case assets::ModelPrimitive::pointList:
-            return GL_POINTS;
-        case assets::ModelPrimitive::lineList:
-            return GL_LINES;
-        case assets::ModelPrimitive::lineStrip:
-            return GL_LINE_STRIP;
-    }
-
-    return GL_TRIANGLES;
-}
-
 constexpr char kVertexShader[] = R"(#version 300 es
 precision highp float;
 
@@ -1255,14 +1234,6 @@ public:
             gpu.dynamicVertices.resize(source.vertices.size());
             buildGpuVertices(source, gpu.dynamicVertices);
             gpu.textureIndex = source.textureIndex;
-            gpu.primitive = primitiveToGl(source.primitive);
-            gpu.indexed = !source.indices.empty();
-
-            gpu.count = static_cast<GLsizei>(
-                gpu.indexed
-                    ? source.indices.size()
-                    : source.vertices.size());
-
             if (source.textureIndex >= 0 &&
                 static_cast<std::size_t>(source.textureIndex) <
                     gpuTextures_.size()) {
