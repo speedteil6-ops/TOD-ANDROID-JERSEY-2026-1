@@ -8,6 +8,7 @@ on:
       - android-kapow-port
     paths:
       - 'app/**'
+      - 'tests/**'
       - 'gradle/**'
       - 'gradlew'
       - '*.gradle'
