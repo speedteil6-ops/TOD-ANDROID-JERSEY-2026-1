@@ -245,112 +245,98 @@ bool loadSharedAnimation(
 
     diagnostics.clear();
     try {
-        const assets::NazEntry* sharedEntry = nullptr;
-        for (const auto& entry : archive.entries()) {
-            const auto slash = entry.path.find_last_of("/\\");
-            const auto base = slash == std::string::npos
-                ? entry.path : entry.path.substr(slash + 1);
-            if (lowerText(base) == "overdose.main") {
-                sharedEntry = &entry;
-                break;
-            }
-        }
-
-        if (!sharedEntry) {
-            diagnostics = "Shared animation block overdose.main is absent";
-            return false;
-        }
-
-        auto main = data.loadMain(archive, sharedEntry->path);
-        if (!main.value) {
-            diagnostics = "Could not decode shared overdose.main";
-            return false;
-        }
-
-        assets::ArchiveIssue indexIssue{};
-        auto descriptors = main.value->indexPcDescriptors(indexIssue);
-        if (!descriptors) {
-            diagnostics = "Could not index animation descriptors in overdose.main";
-            return false;
-        }
-
-        std::vector<const assets::MainAssetInfo*> preferred;
-        std::vector<const assets::MainAssetInfo*> fallback;
-        for (const auto& asset : *descriptors) {
-            if (asset.type != assets::MainAssetType::animation) continue;
-            const auto name = lowerText(asset.name);
-            if (name.size() < 10
-                || name.compare(name.size() - 10, 10, ".animation") != 0) {
-                continue;
-            }
-
-            if (fallback.size() < 16) fallback.push_back(&asset);
-            if (name.find("idle") != std::string::npos
-                || name.find("stand") != std::string::npos
-                || name.find("wait") != std::string::npos
-                || name.find("rest") != std::string::npos) {
-                preferred.push_back(&asset);
-            }
-        }
-
-        if (fallback.empty()) {
-            diagnostics = "No animation assets found in overdose.main";
-            return false;
-        }
-
-        auto info = main.value->openInfo();
-        if (!info) {
-            diagnostics = "Could not open overdose.main INFO region";
-            return false;
-        }
-
-        std::vector<const assets::MainAssetInfo*> candidates;
-        candidates.reserve(preferred.size() + fallback.size());
-        for (const auto* asset : preferred) candidates.push_back(asset);
-        for (const auto* asset : fallback) {
-            if (std::find(candidates.begin(), candidates.end(), asset) == candidates.end()) {
-                candidates.push_back(asset);
-            }
-        }
-
         assets::AnimationReader reader;
         assets::AnimationResource best;
         std::string bestName;
         std::size_t bestCoverage = 0;
-        bool bestWasPreferred = false;
-        std::size_t attempted = 0;
+        std::size_t mainFiles = 0;
+        std::size_t animationDescriptors = 0;
+        std::size_t payloadsTried = 0;
+        std::size_t parseFailures = 0;
 
-        for (const auto* asset : candidates) {
-            if (!asset || asset->infoOffset >= info->size()) continue;
-            ByteSourceSlice slice(*info, asset->infoOffset);
-            assets::AnimationResource candidate;
-            assets::ArchiveIssue issue{};
-            ++attempted;
-            if (!reader.read(slice, asset->name, candidate, issue)) continue;
+        // Animation resources are not guaranteed to live in a file named
+        // "overdose.main". Search every MAIN in blocks.naz.
+        for (const auto& entry : archive.entries()) {
+            std::string path = lowerText(entry.path);
+            if (path.size() < 5
+                || path.compare(path.size() - 5, 5, ".main") != 0) {
+                continue;
+            }
+            ++mainFiles;
 
-            const std::size_t coverage = animationBoneCoverage(model, candidate);
-            const auto name = lowerText(asset->name);
-            const bool isPreferred =
-                name.find("idle") != std::string::npos
-                || name.find("stand") != std::string::npos
-                || name.find("wait") != std::string::npos
-                || name.find("rest") != std::string::npos;
+            auto main = data.loadMain(archive, entry.path);
+            if (!main.value) continue;
 
-            if (coverage > bestCoverage
-                || (coverage == bestCoverage && isPreferred && !bestWasPreferred)) {
-                bestCoverage = coverage;
-                bestWasPreferred = isPreferred;
-                bestName = asset->name;
-                best = std::move(candidate);
+            assets::ArchiveIssue indexIssue{};
+            auto descriptors = main.value->indexPcDescriptors(indexIssue);
+            if (!descriptors) continue;
+
+            const auto* header = main.value->header();
+            if (!header || header->fileCount == 0) continue;
+
+            // Descriptor order normally follows the MAIN payload table. Try
+            // that direct correspondence first, then inspect remaining
+            // payloads because some MAIN profiles contain interleaved assets.
+            for (std::size_t descriptorIndex = 0;
+                 descriptorIndex < descriptors->size(); ++descriptorIndex) {
+                const auto& asset = (*descriptors)[descriptorIndex];
+                if (asset.type != assets::MainAssetType::animation) continue;
+                ++animationDescriptors;
+
+                std::vector<std::size_t> payloadOrder;
+                payloadOrder.reserve(header->fileCount);
+                if (descriptorIndex < header->fileCount) {
+                    payloadOrder.push_back(descriptorIndex);
+                }
+                for (std::size_t i = 0; i < header->fileCount; ++i) {
+                    if (i != descriptorIndex) payloadOrder.push_back(i);
+                }
+
+                bool foundForAsset = false;
+                for (const auto payloadIndex : payloadOrder) {
+                    if (payloadsTried >= 8192) break;
+                    auto payload = main.value->openPayload(payloadIndex);
+                    if (!payload || payload->size() < 0x68) continue;
+
+                    assets::AnimationResource candidate;
+                    assets::ArchiveIssue readIssue{};
+                    ++payloadsTried;
+                    if (!reader.read(*payload, asset.name, candidate, readIssue)) {
+                        ++parseFailures;
+                        continue;
+                    }
+
+                    const std::size_t coverage =
+                        animationBoneCoverage(model, candidate);
+                    if (coverage > bestCoverage
+                        || (coverage == bestCoverage
+                            && candidate.frameCount > best.frameCount)) {
+                        bestCoverage = coverage;
+                        bestName = asset.name + " [payload "
+                            + std::to_string(payloadIndex) + "]";
+                        best = std::move(candidate);
+                    }
+
+                    if (bestCoverage >= 4) {
+                        foundForAsset = true;
+                        break;
+                    }
+                }
+
+                if (payloadsTried >= 8192) break;
+                (void)foundForAsset;
             }
 
-            if (isPreferred && coverage >= 12) break;
-            if (bestCoverage >= 20 && !preferred.empty()) break;
+            if (payloadsTried >= 8192) break;
         }
 
         if (best.frameCount == 0 || bestCoverage < 4) {
-            diagnostics = "No compatible humanoid animation clip found (tried "
-                + std::to_string(attempted) + " candidates)";
+            diagnostics = "No compatible animation payload found; MAIN files: "
+                + std::to_string(mainFiles)
+                + ", animation descriptors: "
+                + std::to_string(animationDescriptors)
+                + ", payloads tested: " + std::to_string(payloadsTried)
+                + ", parse failures: " + std::to_string(parseFailures);
             return false;
         }
 
@@ -358,10 +344,13 @@ bool loadSharedAnimation(
         diagnostics = "Clip: " + bestName
             + "\nFrames: " + std::to_string(output.frameCount)
             + "\nChannels: " + std::to_string(output.tracks.size())
-            + "\nMapped bones: " + std::to_string(bestCoverage);
+            + "\nMapped bones: " + std::to_string(bestCoverage)
+            + "\nMAIN files: " + std::to_string(mainFiles)
+            + ", animation descriptors: "
+            + std::to_string(animationDescriptors);
         return true;
     } catch (...) {
-        diagnostics = "Unexpected error while loading shared animation";
+        diagnostics = "Unexpected error while scanning MAIN animation payloads";
         return false;
     }
 }
