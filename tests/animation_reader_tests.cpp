@@ -117,6 +117,26 @@ void testDecodeFramesAndRawQuaternion() {
     assert(std::fabs(track.rotations[0].value.w - 0.8F) < 0.001F);
 }
 
+void testReadAnimationAssetAtInfoOffset() {
+    auto standalone = makeAnimation();
+    constexpr std::size_t kAssetOffset = 0x80;
+    std::vector<std::uint8_t> bytes(kAssetOffset, 0xCC);
+    bytes.insert(bytes.end(),
+                 standalone.bytes().begin(),
+                 standalone.bytes().end());
+    MemorySource info(std::move(bytes));
+
+    AnimationResource animation;
+    ArchiveIssue issue{};
+    assert(AnimationReader{}.read(
+        info, kAssetOffset, "/data/animations/embedded.animation",
+        animation, issue));
+    assert(animation.frameCount == 2);
+    assert(animation.tracks.size() == 1);
+    assert(animation.tracks[0].boneName == "Pelvis");
+    assert(animation.tracks[0].rotations.size() == 2);
+}
+
 void testRejectNullTrackPointer() {
     auto source = makeAnimation();
     putU32(source.bytes(), 0x5C, 0x80000000U);
@@ -130,6 +150,7 @@ void testRejectNullTrackPointer() {
 
 int main() {
     testDecodeFramesAndRawQuaternion();
+    testReadAnimationAssetAtInfoOffset();
     testRejectNullTrackPointer();
     std::cout << "All animation reader regression tests passed\n";
     return 0;

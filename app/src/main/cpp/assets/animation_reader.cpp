@@ -66,37 +66,19 @@ bool resolveRelative(
     std::uint64_t field,
     std::uint64_t& target
 ) noexcept {
-    std::int32_t relative = 0;
-    if (!readI32(reader, field, relative)) {
+    std::uint32_t relative = 0;
+    if (field > std::numeric_limits<std::uint32_t>::max()
+        || !reader.readU32LE(field, relative)) {
         return false;
     }
-// Match Kapow's RelOffs rule: only aligned values 0..3 are null.
-// Negative signed offsets are valid relative pointers and must be resolved.
-const auto raw = static_cast<std::uint32_t>(relative);
-    if (raw == 0U || raw == 0x80000000U
-        || (raw & ~std::uint32_t{3}) == 0U) {
+    // Kapow RelOffs is an unsigned, 4-byte-aligned self-relative pointer.
+    if (relative == 0U || relative == 0x80000000U) {
         target = 0;
         return true;
     }
- 
-    
-    std::uint64_t absolute = 0;
-    if (relative < 0) {
-        const auto distance = static_cast<std::uint64_t>(
-            -static_cast<std::int64_t>(relative));
-        if (distance > field) {
-            return false;
-        }
-        absolute = field - distance;
-    } else {
-        const auto distance = static_cast<std::uint64_t>(relative);
-        if (distance > std::numeric_limits<std::uint64_t>::max() - field) {
-            return false;
-        }
-        absolute = field + distance;
-    }
-
-    target = absolute & ~std::uint64_t{3};
+    const std::uint32_t absolute =
+        static_cast<std::uint32_t>(field) + (relative & 0xFFFFFFFCU);
+    target = absolute;
     return target < reader.size();
 }
 
@@ -218,17 +200,28 @@ bool AnimationReader::read(
     AnimationResource& output,
     ArchiveIssue& issue
 ) const noexcept {
+    return read(source, 0, resourceName, output, issue);
+}
+
+bool AnimationReader::read(
+    const ByteSource& source,
+    std::uint64_t assetOffset,
+    std::string_view resourceName,
+    AnimationResource& output,
+    ArchiveIssue& issue
+) const noexcept {
     issue = {};
 
     try {
         BinaryReader reader(source);
-        if (reader.size() < kHeaderMinimum) {
+        if (assetOffset > reader.size()
+            || kHeaderMinimum > reader.size() - assetOffset) {
             issue = {"Animation file is smaller than its header", 0};
             return false;
         }
 
         std::uint32_t signature = 0;
-        if (!reader.readU32LE(0, signature) || signature != 9) {
+        if (!reader.readU32LE(assetOffset, signature) || signature != 9) {
             issue = {"Invalid Kapow animation signature", 0};
             return false;
         }
@@ -242,30 +235,30 @@ bool AnimationReader::read(
         // 0x20 is not a reliable per-clip FPS field in the compiled records.
         result.frameRate = 30.0F;
 
-        if (!reader.readU32LE(0x28, result.frameCount)
+        if (!reader.readU32LE(assetOffset + 0x28, result.frameCount)
             || result.frameCount == 0
             || result.frameCount > kMaxFrames) {
-            issue = {"Invalid animation frame count", 0x28};
+            issue = {"Invalid animation frame count", assetOffset + 0x28};
             return false;
         }
 
         // Relative pointer field at 0x5C.
         std::uint64_t trackStart = 0;
-        if (!resolveRelative(reader, 0x5C, trackStart) || trackStart == 0) {
-            issue = {"Invalid animation track-data pointer", 0x5C};
+        if (!resolveRelative(reader, assetOffset + 0x5C, trackStart) || trackStart == 0) {
+            issue = {"Invalid animation track-data pointer", assetOffset + 0x5C};
             return false;
         }
 
         std::uint32_t trackSizeWords = 0;
-        if (!reader.readU32LE(0x60, trackSizeWords)
-            || !reader.readU16LE(0x64, result.positionTrackCount)
-            || !reader.readU16LE(0x66, result.rotationTrackCount)) {
-            issue = {"Could not read animation track header", 0x60};
+        if (!reader.readU32LE(assetOffset + 0x60, trackSizeWords)
+            || !reader.readU16LE(assetOffset + 0x64, result.positionTrackCount)
+            || !reader.readU16LE(assetOffset + 0x66, result.rotationTrackCount)) {
+            issue = {"Could not read animation track header", assetOffset + 0x60};
             return false;
         }
 
         if (trackSizeWords == 0) {
-            issue = {"Invalid animation track-data size", 0x60};
+            issue = {"Invalid animation track-data size", assetOffset + 0x60};
             return false;
         }
 

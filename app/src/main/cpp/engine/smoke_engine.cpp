@@ -123,20 +123,24 @@ ProceduralJoint proceduralJointForName(const std::string& rawName) {
     const std::string name = lowerText(rawName);
     if (name.find("forearm") != std::string::npos) return ProceduralJoint::forearm;
     if (name.find("upperarm") != std::string::npos ||
+        name.find("clavicle") != std::string::npos ||
         name.find("shoulder") != std::string::npos ||
         name.find("arm") != std::string::npos) return ProceduralJoint::arm;
     if (name.find("hand") != std::string::npos ||
-        name.find("wrist") != std::string::npos) return ProceduralJoint::hand;
+        name.find("wrist") != std::string::npos ||
+        name.find("finger") != std::string::npos) return ProceduralJoint::hand;
     if (name.find("thigh") != std::string::npos ||
         name.find("calf") != std::string::npos ||
         name.find("shin") != std::string::npos ||
         name.find("leg") != std::string::npos ||
-        name.find("foot") != std::string::npos) return ProceduralJoint::leg;
+        name.find("foot") != std::string::npos ||
+        name.find("toe") != std::string::npos) return ProceduralJoint::leg;
     if (name.find("head") != std::string::npos ||
         name.find("neck") != std::string::npos) return ProceduralJoint::head;
     if (name.find("spine") != std::string::npos ||
         name.find("torso") != std::string::npos ||
-        name.find("chest") != std::string::npos) return ProceduralJoint::torso;
+        name.find("chest") != std::string::npos ||
+        name.find("pelvis") != std::string::npos) return ProceduralJoint::torso;
     return ProceduralJoint::none;
 }
 
@@ -277,6 +281,7 @@ bool loadSharedAnimation(
     std::string& diagnostics) noexcept {
 
     diagnostics.clear();
+    output = {};
     try {
         assets::AnimationReader reader;
         assets::AnimationResource best;
@@ -284,106 +289,106 @@ bool loadSharedAnimation(
         std::size_t bestCoverage = 0;
         std::size_t mainFiles = 0;
         std::size_t animationDescriptors = 0;
-        std::size_t payloadsTried = 0;
+        std::size_t decodedAnimations = 0;
         std::size_t parseFailures = 0;
+        std::string firstFailure;
+        std::string firstFailureAsset;
+        std::uint64_t firstFailureOffset = 0;
+        std::string bestTrackNames;
 
-        // Animation resources are not guaranteed to live in a file named
-        // "overdose.main". Search every MAIN in blocks.naz.
+        // AnimationAsset records live in the MAIN info buffer itself.
+        // Their keyframe block is addressed by the record's +0x5C self-relative
+        // pointer; it is not a standalone payload in the MAIN data table.
         for (const auto& entry : archive.entries()) {
-            std::string path = lowerText(entry.path);
+            const std::string path = lowerText(entry.path);
             if (path.size() < 5
                 || path.compare(path.size() - 5, 5, ".main") != 0) {
                 continue;
             }
             ++mainFiles;
-
             auto main = data.loadMain(archive, entry.path);
             if (!main.value) continue;
-
             assets::ArchiveIssue indexIssue{};
             auto descriptors = main.value->indexPcDescriptors(indexIssue);
             if (!descriptors) continue;
+            auto info = main.value->openInfo();
+            if (!info) continue;
 
-            const auto* header = main.value->header();
-            if (!header || header->fileCount == 0) continue;
-
-            // Descriptor order normally follows the MAIN payload table. Try
-            // that direct correspondence first, then inspect remaining
-            // payloads because some MAIN profiles contain interleaved assets.
-            for (std::size_t descriptorIndex = 0;
-                 descriptorIndex < descriptors->size(); ++descriptorIndex) {
-                const auto& asset = (*descriptors)[descriptorIndex];
+            for (const auto& asset : *descriptors) {
                 if (asset.type != assets::MainAssetType::animation) continue;
                 ++animationDescriptors;
-
-                std::vector<std::size_t> payloadOrder;
-                payloadOrder.reserve(header->fileCount);
-                if (descriptorIndex < header->fileCount) {
-                    payloadOrder.push_back(descriptorIndex);
-                }
-                for (std::size_t i = 0; i < header->fileCount; ++i) {
-                    if (i != descriptorIndex) payloadOrder.push_back(i);
-                }
-
-                bool foundForAsset = false;
-                for (const auto payloadIndex : payloadOrder) {
-                    if (payloadsTried >= 8192) break;
-                    auto payload = main.value->openPayload(payloadIndex);
-                    if (!payload || payload->size() < 0x68) continue;
-
-                    assets::AnimationResource candidate;
-                    assets::ArchiveIssue readIssue{};
-                    ++payloadsTried;
-                    if (!reader.read(*payload, asset.name, candidate, readIssue)) {
-                        ++parseFailures;
-                        continue;
+                assets::AnimationResource candidate;
+                assets::ArchiveIssue readIssue{};
+                if (!reader.read(*info, asset.infoOffset,
+                                 asset.name, candidate, readIssue)) {
+                    ++parseFailures;
+                    if (firstFailure.empty()) {
+                        firstFailure = readIssue.message
+                            ? readIssue.message : "unknown animation parse error";
+                        firstFailureAsset = asset.name;
+                        firstFailureOffset = readIssue.offset;
                     }
-
-                    const std::size_t coverage =
-                        animationBoneCoverage(model, candidate);
-                    if (coverage > bestCoverage
-                        || (coverage == bestCoverage
-                            && candidate.frameCount > best.frameCount)) {
-                        bestCoverage = coverage;
-                        bestName = asset.name + " [payload "
-                            + std::to_string(payloadIndex) + "]";
-                        best = std::move(candidate);
-                    }
-
-                    if (bestCoverage >= 4) {
-                        foundForAsset = true;
-                        break;
-                    }
+                    continue;
                 }
 
-                if (payloadsTried >= 8192) break;
-                (void)foundForAsset;
+                ++decodedAnimations;
+                const std::size_t coverage =
+                    animationBoneCoverage(model, candidate);
+                if (coverage > bestCoverage
+                    || (coverage == bestCoverage
+                        && candidate.frameCount > best.frameCount)) {
+                    bestCoverage = coverage;
+                    bestName = asset.name;
+                    bestTrackNames.clear();
+                    for (std::size_t i = 0;
+                         i < candidate.tracks.size() && i < 24; ++i) {
+                        if (!bestTrackNames.empty()) bestTrackNames += ", ";
+                        bestTrackNames += candidate.tracks[i].boneName;
+                    }
+                    best = std::move(candidate);
+                }
             }
-
-            if (payloadsTried >= 8192) break;
         }
 
+        std::ostringstream report;
+        report << "Animation records: " << animationDescriptors
+               << "\nDecoded: " << decodedAnimations
+               << "\nRejected: " << parseFailures;
         if (best.frameCount == 0 || bestCoverage < 4) {
-            diagnostics = "No compatible animation payload found; MAIN files: "
-                + std::to_string(mainFiles)
-                + ", animation descriptors: "
-                + std::to_string(animationDescriptors)
-                + ", payloads tested: " + std::to_string(payloadsTried)
-                + ", parse failures: " + std::to_string(parseFailures);
+            report << "\nNo sufficiently mapped original animation clip."
+                   << "\nBest match: "
+                   << (bestName.empty() ? "none" : bestName)
+                   << "\nBest frames: " << best.frameCount
+                   << "\nBest matched bones: " << bestCoverage
+                   << "\nBest channel names: "
+                   << (bestTrackNames.empty() ? "none" : bestTrackNames);
+            if (!firstFailure.empty()) {
+                report << "\nFirst parse error: " << firstFailure
+                       << " | " << firstFailureAsset
+                       << " | info offset 0x" << std::hex
+                       << firstFailureOffset << std::dec;
+            }
+            report << "\nModel bone names:";
+            for (std::size_t i = 0; i < model.pivots.size(); ++i) {
+                report << (i == 0 ? " " : " | ") << model.pivots[i].name;
+            }
+            report << "\nMAIN files: " << mainFiles;
+            diagnostics = report.str();
             return false;
         }
 
         output = std::move(best);
-        diagnostics = "Clip: " + bestName
-            + "\nFrames: " + std::to_string(output.frameCount)
-            + "\nChannels: " + std::to_string(output.tracks.size())
-            + "\nMapped bones: " + std::to_string(bestCoverage)
-            + "\nMAIN files: " + std::to_string(mainFiles)
-            + ", animation descriptors: "
-            + std::to_string(animationDescriptors);
+        report << "\nClip: " << bestName
+               << "\nFrames: " << output.frameCount
+               << "\nChannels: " << output.tracks.size()
+               << "\nMapped bones: " << bestCoverage
+               << "/" << model.pivots.size()
+               << "\nChannel names: " << bestTrackNames
+               << "\nMAIN files: " << mainFiles;
+        diagnostics = report.str();
         return true;
     } catch (...) {
-        diagnostics = "Unexpected error while scanning MAIN animation payloads";
+        diagnostics = "Unexpected error while scanning MAIN animation info records";
         return false;
     }
 }
@@ -1023,7 +1028,18 @@ public:
     }
 
     void setProceduralAnimation(bool enabled) noexcept override {
+        if (proceduralAnimationEnabled_ == enabled) return;
         proceduralAnimationEnabled_ = enabled;
+        try {
+            const std::string marker = "\nProcedural animation: ";
+            const auto existing = diagnostics_.find(marker);
+            if (existing != std::string::npos) diagnostics_.resize(existing);
+            if (!diagnostics_.empty()) diagnostics_ += marker;
+            else diagnostics_ = "Procedural animation: ";
+            diagnostics_ += enabled ? "ON" : "OFF";
+        } catch (...) {
+            // Diagnostics must never interrupt the render thread.
+        }
     }
 
     const char* graphicsError() const noexcept override {
@@ -1355,9 +1371,18 @@ public:
                     meshes_.begin(), meshes_.end(),
                     [](const CpuMesh& mesh) { return mesh.skinned; })
                << "\nProcedural animation targets: " << proceduralBoneCount_
+               << "\nProcedural animation: "
+               << (proceduralAnimationEnabled_ ? "ON" : "OFF")
                << "\n" << (animationDiagnostics_.empty()
                     ? "No compatible animation clip loaded"
                     : animationDiagnostics_);
+
+        for (std::size_t i = 0; i < pivots_.size(); ++i) {
+            if (proceduralJointForName(pivots_[i].name) != ProceduralJoint::none) {
+                report << "\nProcedural target P" << i << ": "
+                       << pivots_[i].name;
+            }
+        }
 
         for (std::size_t i = 0;
              i < textureNames_.size() && i < 12; ++i) {
@@ -1515,12 +1540,18 @@ private:
             if (joint == ProceduralJoint::none) continue;
 
             float sidePhase = (i & 1U) ? pi : 0.0F;
-            if (name.find("left") != std::string::npos ||
+            const bool leftSide =
+                name.rfind("l ", 0) == 0 ||
+                name.find("left") != std::string::npos ||
                 name.find("_l") != std::string::npos ||
-                name.find(" l ") != std::string::npos) sidePhase = 0.0F;
-            else if (name.find("right") != std::string::npos ||
-                     name.find("_r") != std::string::npos ||
-                     name.find(" r ") != std::string::npos) sidePhase = pi;
+                name.find(" l ") != std::string::npos;
+            const bool rightSide =
+                name.rfind("r ", 0) == 0 ||
+                name.find("right") != std::string::npos ||
+                name.find("_r") != std::string::npos ||
+                name.find(" r ") != std::string::npos;
+            if (leftSide) sidePhase = 0.0F;
+            else if (rightSide) sidePhase = pi;
 
             Vec3 axis{0.0F, 0.0F, 1.0F};
             float angle = 0.0F;
@@ -1560,7 +1591,10 @@ private:
         }
 
         localPoseScratch_ = bindLocal_;
-        if (animation_.frameCount > 0 && !boneTracks_.empty()) {
+        const bool originalAnimationUsable =
+            animation_.frameCount > 0 && mappedBoneCount_ >= 4
+            && !boneTracks_.empty();
+        if (originalAnimationUsable) {
             const double fps = animation_.frameRate > 0.0F
                 ? static_cast<double>(animation_.frameRate) : 30.0;
             const double framePosition = std::fmod(
@@ -1589,8 +1623,9 @@ private:
             }
         }
 
-        // Procedural fallback is used only when no original game clip loaded.
-        if (proceduralAnimationEnabled_ && animation_.frameCount == 0) {
+        // Procedural fallback is used whenever no sufficiently mapped original
+        // biped clip is available; local pose is reset to bind pose each frame.
+        if (proceduralAnimationEnabled_ && !originalAnimationUsable) {
             applyProceduralPose(elapsedSeconds);
         }
 
