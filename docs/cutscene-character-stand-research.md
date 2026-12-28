@@ -106,9 +106,11 @@ header, packet layout, codec and timing first.
 2. No verified mapping from the attractmode stream-info record to its audio
    stream payload and codec.
 3. No proven list of the intro's actor, camera, animation and scene dependencies.
-4. The current on-demand Ram preview path crashes on device; its cause has not
-   been established. It must be fixed and stress-tested before using the same
-   lifecycle for a multi-character stand.
+4. Ram preview stability is device-verified on Galaxy A53 in build #156: the
+   model loads, animation can be toggled, and the device withstands load without
+   crashing. Build #161 changed the selected animation pose, but the latest
+   `tod-engine-report` is still needed to diagnose why the pose is static. Do not
+   treat this animation-selection issue as the earlier startup crash.
 
 ## Acceptance criteria
 
