@@ -52,6 +52,7 @@ public:
 
 std::unique_ptr<Engine> createEngine(
     const assets::GameData& data,
-    const std::function<void(const char*)>& progress);
+    const std::function<void(const char*)>& progress,
+    bool ramPreviewEnabled);
 
 } // namespace tod
