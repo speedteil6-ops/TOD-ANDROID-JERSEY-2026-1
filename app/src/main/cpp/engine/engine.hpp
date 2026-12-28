@@ -17,7 +17,7 @@ class Engine {
 public:
     virtual ~Engine() = default;
 
-    virtual bool createGraphics() noexcept = 0;
+    virtual bool createGraphics() = 0;
 
     virtual const char* graphicsError() const noexcept {
         return "GRAPHICS_CREATE_FAILED";
