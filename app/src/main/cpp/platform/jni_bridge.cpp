@@ -69,8 +69,8 @@ Java_dev_todjersey_android_MainActivity_nativeValidateNaz(
         std::array<std::uint64_t, 11> typeCounts{};
         std::ostringstream catalog;
         std::size_t catalogLines = 0;
-        constexpr std::size_t kMaxCatalogLines = 80;
-        constexpr std::size_t kMaxCatalogChars = 12000;
+        constexpr std::size_t kMaxCatalogLines = 340;
+        constexpr std::size_t kMaxCatalogChars = 36000;
         const char* typeNames[] = {
             "texture", "font", "text", "model", "fragment", "movie",
             "cutscene", "sound", "streamedSoundInfo", "animation", "meshColor"
@@ -92,7 +92,24 @@ Java_dev_todjersey_android_MainActivity_nativeValidateNaz(
             for (const auto& asset : *assets) {
                 const auto type = static_cast<std::size_t>(asset.type);
                 if (type < typeCounts.size()) ++typeCounts[type];
-                if (catalogLines < kMaxCatalogLines
+                std::string lowerName = asset.name;
+                std::transform(lowerName.begin(), lowerName.end(), lowerName.begin(),
+                    [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+                const bool worldOrSceneName =
+                    lowerName.find("world") != std::string::npos
+                    || lowerName.find("map") != std::string::npos
+                    || lowerName.find("level") != std::string::npos
+                    || lowerName.find("scene") != std::string::npos
+                    || lowerName.find("mission") != std::string::npos
+                    || lowerName.find("cutsequence") != std::string::npos
+                    || lowerName.find("intro") != std::string::npos
+                    || lowerName.find("attractmode") != std::string::npos;
+                const bool usefulType =
+                    asset.type == tod::assets::MainAssetType::model
+                    || asset.type == tod::assets::MainAssetType::fragment
+                    || (asset.type == tod::assets::MainAssetType::streamedSoundInfo
+                        && worldOrSceneName);
+                if (usefulType && catalogLines < kMaxCatalogLines
                     && catalog.tellp() < static_cast<std::streampos>(kMaxCatalogChars)) {
                     if (catalogLines) catalog << "\n";
                     catalog << typeNames[type < 11 ? type : 0] << " | " << entry.path
