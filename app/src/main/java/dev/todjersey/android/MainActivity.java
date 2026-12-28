@@ -587,10 +587,9 @@ public final class MainActivity extends Activity
         importButton.setEnabled(false);
         status.setText("Копирование blocks.naz...");
         showDiagnosticsOnError();
-        // Full NAZ indexing is performed only before a renderer exists.
-        // Never run the second archive scan beside the live engine thread.
-        final boolean canBuildCatalogNow = nativeLoaded && nativeHandle == 0;
-
+        // Keep this stability build isolated: do not scan the 129 MB archive
+        // before the first frame. The resource indexer will be enabled once
+        // the actual map/scene decoder is ready.
         ioExecutor.execute(() -> {
             String result;
             boolean imported = false;
@@ -642,19 +641,17 @@ public final class MainActivity extends Activity
                 }
 
                 runOnUiThread(() -> status.setText(
-                        "Архив скопирован. Индексация ресурсов перед запуском..."));
+                        "Архив скопирован. Запуск 10-секундного теста графики..."));
 
-                String catalog;
-                if (canBuildCatalogNow) {
-                    try {
-                        catalog = nativeValidateNaz(directory.getAbsolutePath());
-                    } catch (Exception catalogError) {
-                        catalog = "NAZ CATALOG FAILED: " + catalogError.getMessage();
-                    }
-                } else {
-                    catalog = "NAZ CATALOG SKIPPED: an existing renderer was active "
-                            + "during import; export was kept non-invasive.";
-                }
+                String catalog =
+                        "RESOURCE INDEX SKIPPED FOR STARTUP STABILITY TEST\n"
+                        + "blocks.naz copied: " + copied + " bytes\n"
+                        + "Model preview: disabled\n"
+                        + "Ram animation scan: disabled\n"
+                        + "Reason: first-frame stability is being tested without "
+                        + "the full archive scan.\n"
+                        + "Map, mission and cutscene decoding remain a separate "
+                        + "implementation step.\n";
 
                 boolean catalogSaved = false;
                 try (FileOutputStream catalogOutput = new FileOutputStream(
