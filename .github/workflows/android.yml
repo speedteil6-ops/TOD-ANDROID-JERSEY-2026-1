@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - android-kapow-port
     paths:
       - 'app/**'
       - 'gradle/**'
@@ -49,6 +50,12 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+
+      - name: Run native parser regressions with UBSan
+        run: |
+          cmake -S tests -B build/native-tests -DCMAKE_BUILD_TYPE=Debug -DTOD_ENABLE_UBSAN=ON
+          cmake --build build/native-tests --parallel 2
+          ctest --test-dir build/native-tests --output-on-failure -R "archive_regressions|dxt1_decoder_regressions|model_reader_regressions|animation_reader_regressions"
 
       - name: Build debug APK
         run: |
