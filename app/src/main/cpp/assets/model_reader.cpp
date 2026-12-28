@@ -274,37 +274,58 @@ bool mapPrimitive(std::uint32_t topology, ModelPrimitive& primitive) noexcept {
     }
 }
 
+enum class SkinReadResult { rigid, skinned, invalid };
+
 bool tryReadSkin(const BinaryReader& reader, std::uint64_t meshBuffer,
                  std::uint32_t vertexCount, std::uint32_t pivotCount,
                  ModelMesh& mesh) {
     // The two skin streams are independent self-relative pointers in MeshBuffer:
     // +0x44 -> 96-byte records, +0x48 -> one u16 influence count per vertex.
+    std::uint32_t skinPointerBits = 0;
+    std::uint32_t influencePointerBits = 0;
+    if (!readU32(reader, meshBuffer + 0x44, skinPointerBits)
+        || !readU32(reader, meshBuffer + 0x48, influencePointerBits)) {
+        return SkinReadResult::invalid;
+    }
+
+    const auto isDebugFill = [](std::uint32_t value) noexcept {
+        return value == 0xBAADF00DU || value == 0xCDCDCDCDU
+            || value == 0xDDDDDDDDU || value == 0xFEEEFEEEU
+            || value == 0xCCCCCCCCU;
+    };
+    if (isDebugFill(skinPointerBits)
+        || isDebugFill(influencePointerBits)) {
+        return SkinReadResult::rigid;
+    }
+
     std::uint64_t skinData = 0;
     std::uint64_t influenceData = 0;
     bool skinNull = false;
     bool influenceNull = false;
     if (!resolveRelative(reader, meshBuffer + 0x44, skinData, skinNull)
-        || !resolveRelative(reader, meshBuffer + 0x48, influenceData, influenceNull)
-        || skinNull || influenceNull) {
-        return false; // Runtime debug-fill / rigid mesh: keep the mesh rigid.
+        || !resolveRelative(reader, meshBuffer + 0x48, influenceData, influenceNull)) {
+        return SkinReadResult::invalid;
+    }
+    if (skinNull || influenceNull) {
+        return SkinReadResult::rigid;
     }
 
     constexpr std::uint64_t kSkinStride = 0x60;
     constexpr std::uint64_t kInfluenceStride = 2;
     if (vertexCount > std::numeric_limits<std::uint64_t>::max() / kSkinStride
         || vertexCount > std::numeric_limits<std::uint64_t>::max() / kInfluenceStride) {
-        return false;
+        return SkinReadResult::invalid;
     }
     const std::uint64_t skinBytes = std::uint64_t{vertexCount} * kSkinStride;
     const std::uint64_t influenceBytes =
         std::uint64_t{vertexCount} * kInfluenceStride;
     if (!rangeFits(reader.size(), skinData, skinBytes)
         || !rangeFits(reader.size(), influenceData, influenceBytes)) {
-        return false;
+        return SkinReadResult::invalid;
     }
 
     std::vector<std::uint8_t> records(static_cast<std::size_t>(skinBytes));
-    if (!reader.readBytes(skinData, records.data(), records.size())) return false;
+    if (!reader.readBytes(skinData, records.data(), records.size())) return SkinReadResult::invalid;
 
     std::vector<ModelSkinWeights> decoded(vertexCount);
     for (std::uint32_t vertex = 0; vertex < vertexCount; ++vertex) {
@@ -313,7 +334,7 @@ bool tryReadSkin(const BinaryReader& reader, std::uint64_t meshBuffer,
             influenceData + std::uint64_t{vertex} * kInfluenceStride;
         if (!readU16(reader, countOffset, influenceCount)
             || influenceCount == 0 || influenceCount > 4) {
-            return false;
+            return SkinReadResult::invalid;
         }
 
         const auto* record =
@@ -329,7 +350,7 @@ bool tryReadSkin(const BinaryReader& reader, std::uint64_t meshBuffer,
             const float weight = readF32Bytes(record + 0x40 + i * 4);
             if (joint < 0 || static_cast<std::uint32_t>(joint) >= pivotCount
                 || !std::isfinite(weight) || weight < 0.0F || weight > 1.01F) {
-                return false;
+                return SkinReadResult::invalid;
             }
             joints[i] = static_cast<std::uint32_t>(joint);
             weights[i] = weight;
@@ -337,7 +358,7 @@ bool tryReadSkin(const BinaryReader& reader, std::uint64_t meshBuffer,
         }
 
         if (!std::isfinite(totalWeight) || totalWeight <= 1.0e-8F) {
-            return false;
+            return SkinReadResult::invalid;
         }
 
         auto& skin = decoded[vertex];
@@ -350,7 +371,7 @@ bool tryReadSkin(const BinaryReader& reader, std::uint64_t meshBuffer,
 
     mesh.skin = std::move(decoded);
     mesh.skinned = true;
-    return true;
+    return SkinReadResult::skinned;
 }
 
 bool readMesh(const BinaryReader& reader, std::uint64_t skinnedMesh,
@@ -535,7 +556,13 @@ bool readMesh(const BinaryReader& reader, std::uint64_t skinnedMesh,
     // Skin records and influence counts are separate MeshBuffer streams.
     // Invalid/debug-fill pointers leave this mesh rigid without rejecting geometry.
     if (indexCount >= 3) {
-        (void)tryReadSkin(reader, meshBuffer, vertexCount, pivotCount, mesh);
+        const auto skinResult =
+            tryReadSkin(reader, meshBuffer, vertexCount, pivotCount, mesh);
+        if (skinResult == SkinReadResult::invalid) {
+            issue = {"Invalid model skinning records or influence data",
+                     meshBuffer + 0x44};
+            return false;
+        }
     }
 
     totalVertices += vertexCount;
