@@ -7,7 +7,6 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
-import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
@@ -15,7 +14,6 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.io.File;
@@ -121,9 +119,18 @@ public final class MainActivity extends Activity
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
 
         diagnosticsButton = new Button(this);
-        diagnosticsButton.setText("Диагностика");
+        diagnosticsButton.setText("Диагн.");
         topBar.addView(diagnosticsButton, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+
+        exportButton = new Button(this);
+        exportButton.setText("Отчёт");
+        topBar.addView(exportButton, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+
+        styleTopButton(importButton);
+        styleTopButton(diagnosticsButton);
+        styleTopButton(exportButton);
 
         FrameLayout.LayoutParams topParams = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -138,6 +145,16 @@ public final class MainActivity extends Activity
         diagnosticsPanel.setVisibility(View.GONE);
         diagnosticsPanel.setClickable(true);
         diagnosticsPanel.setFocusable(true);
+
+        status = new TextView(this);
+        status.setTextColor(0xffeeeeee);
+        status.setTextSize(12);
+        status.setMaxLines(9);
+        status.setText("Ожидание файла blocks.naz.");
+        diagnosticsPanel.addView(status,
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT));
 
         rendererStatus = new TextView(this);
         rendererStatus.setTextColor(0xff00ff88);
@@ -156,37 +173,14 @@ public final class MainActivity extends Activity
                         LinearLayout.LayoutParams.WRAP_CONTENT));
         proceduralButton.setOnClickListener(v -> toggleProceduralAnimation());
 
-        exportButton = new Button(this);
-        exportButton.setText("Export diagnostics");
-        diagnosticsPanel.addView(exportButton,
-                new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT));
-
         FrameLayout.LayoutParams diagnosticsParams =
                 new FrameLayout.LayoutParams(
                         FrameLayout.LayoutParams.MATCH_PARENT,
-                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.WRAP_CONTENT,
                         Gravity.TOP);
         diagnosticsParams.topMargin = dp(58);
-        diagnosticsParams.bottomMargin = dp(8);
-
-        // One parent ScrollView owns the entire diagnostics panel.
-        // This lets users swipe anywhere in the panel, not only on report text.
-        ScrollView diagnosticsScroll = new ScrollView(this);
-        diagnosticsScroll.setFillViewport(false);
-        diagnosticsScroll.setSmoothScrollingEnabled(true);
-        diagnosticsScroll.setVerticalScrollBarEnabled(true);
-        diagnosticsScroll.setScrollbarFadingEnabled(false);
-        diagnosticsScroll.setNestedScrollingEnabled(false);
-        diagnosticsScroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
-        diagnosticsScroll.setClipToPadding(false);
-        diagnosticsScroll.addView(diagnosticsPanel,
-                new ScrollView.LayoutParams(
-                        ScrollView.LayoutParams.MATCH_PARENT,
-                        ScrollView.LayoutParams.WRAP_CONTENT));
-
-        root.addView(diagnosticsScroll, diagnosticsParams);
+        diagnosticsPanel.setElevation(dp(8));
+        root.addView(diagnosticsPanel, diagnosticsParams);
 
         setContentView(root);
 
@@ -216,6 +210,14 @@ public final class MainActivity extends Activity
 
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private void styleTopButton(Button button) {
+        button.setTextSize(11);
+        button.setAllCaps(false);
+        button.setPadding(dp(3), dp(2), dp(3), dp(2));
+        button.setMinHeight(dp(44));
+        button.setMinimumHeight(dp(44));
     }
 
     private void toggleDiagnostics() {
@@ -325,7 +327,8 @@ public final class MainActivity extends Activity
 
         Uri uri = data.getData();
         importButton.setEnabled(false);
-        status.setText("Copying blocks.naz...");
+        status.setText("Копирование blocks.naz...");
+        showDiagnosticsOnError();
 
         ioExecutor.execute(() -> {
             String result;
@@ -347,7 +350,7 @@ public final class MainActivity extends Activity
                     if (input == null) {
                         throw new Exception("Cannot open selected file");
                     }
-                    byte[] buffer = new byte[1024 * 1024];
+                    byte[] buffer = new byte[256 * 1024];
                     int count;
                     while ((count = input.read(buffer)) != -1) {
                         output.write(buffer, 0, count);
@@ -359,19 +362,27 @@ public final class MainActivity extends Activity
                 if (copied == 0) {
                     throw new Exception("Selected file is empty");
                 }
-                if (destination.exists() && !destination.delete()) {
-                    throw new Exception("Cannot replace old blocks.naz");
+                File backup = new File(directory, "blocks.naz.previous");
+                if (backup.exists() && !backup.delete()) {
+                    throw new Exception("Cannot remove previous backup");
+                }
+                boolean hadPreviousArchive = destination.exists();
+                if (hadPreviousArchive && !destination.renameTo(backup)) {
+                    throw new Exception("Cannot preserve previous blocks.naz");
                 }
                 if (!temporary.renameTo(destination)) {
+                    if (hadPreviousArchive) {
+                        backup.renameTo(destination);
+                    }
                     throw new Exception("Cannot finalize blocks.naz");
                 }
+                if (backup.exists()) {
+                    backup.delete();
+                }
 
-                result = nativeValidateNaz(directory.getAbsolutePath())
-                        + "\n\n"
-                        + nativeValidateTextures(directory.getAbsolutePath())
-                        + "\n\n"
-                        + nativeValidateModels(directory.getAbsolutePath())
-                        + "\nFile size: " + copied + " bytes";
+                result = "blocks.naz успешно импортирован."
+                        + "\nРазмер файла: " + copied + " байт."
+                        + "\nПроверка архива будет выполняться движком при запуске.";
                 imported = true;
             } catch (Exception error) {
                 result = "Import failed:\n" + error.getMessage();
