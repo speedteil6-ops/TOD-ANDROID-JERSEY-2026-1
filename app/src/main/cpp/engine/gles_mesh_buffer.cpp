@@ -1,6 +1,7 @@
 #include "engine/gles_mesh_buffer.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <limits>
 #include <utility>
 
