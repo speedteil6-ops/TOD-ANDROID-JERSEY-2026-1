@@ -3,6 +3,7 @@
 #include "assets/animation_reader.hpp"
 #include "assets/texture_asset_decoder.hpp"
 #include "engine/gles_mesh_buffer.hpp"
+#include "engine/bink_video_engine.hpp"
 
 #include <GLES3/gl3.h>
 #include <android/log.h>
@@ -2521,6 +2522,11 @@ std::unique_ptr<Engine> createEngine(
     bool ramPreviewEnabled) {
 
     if (!ramPreviewEnabled) {
+        auto cutscene = createBinkVideoEngine(data, progress);
+        if (cutscene) {
+            if (progress) progress("ORIGINAL_INTRO_CUTSCENE_SELECTED");
+            return cutscene;
+        }
         if (progress) progress("STARTUP_SCENE_TEST_BEGIN");
         auto engine = std::make_unique<StartupSceneEngine>();
         if (progress) progress("STARTUP_SCENE_TEST_CREATED");
