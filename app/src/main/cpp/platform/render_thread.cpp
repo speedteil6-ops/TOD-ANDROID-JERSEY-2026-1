@@ -192,7 +192,9 @@ void RenderThread::run() noexcept {
 
     setStatus("ENGINE_CREATE_BEGIN");
     try {
-        engine_ = createEngine(data_);
+        engine_ = createEngine(data_, [this](const char* stage) {
+            recordEvent(std::string("ENGINE_STAGE: ") + (stage ? stage : "UNKNOWN"));
+        });
         setStatus(engine_ ? "ENGINE_CREATE_OK" : "ENGINE_CREATE_EMPTY");
     } catch (const std::exception& error) {
         __android_log_print(
@@ -292,7 +294,9 @@ void RenderThread::run() noexcept {
             setStatus("ENGINE_RELOADING");
 
             try {
-                auto replacement = createEngine(data_);
+                auto replacement = createEngine(data_, [this](const char* stage) {
+                    recordEvent(std::string("ENGINE_RELOAD_STAGE: ") + (stage ? stage : "UNKNOWN"));
+                });
 
                 if (replacement) {
                     engine_ = std::move(replacement);
