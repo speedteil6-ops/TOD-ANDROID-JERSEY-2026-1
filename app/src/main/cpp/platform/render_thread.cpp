@@ -56,11 +56,15 @@ void RenderThread::setStatus(const char* value) {
         // Keep the latest native renderer diagnostics in the same private
         // directory from which the Android diagnostics exporter reads.
         try {
-            std::ofstream log(
-                gameDataPath_ + "/tod-diagnostics.log",
-                std::ios::out | std::ios::app);
+            // A new renderer session starts a fresh log. Without truncation,
+            // reports mix several app launches and can misidentify old failures.
+            const auto mode = message == "ENGINE_INITIALIZING"
+                ? (std::ios::out | std::ios::trunc)
+                : (std::ios::out | std::ios::app);
+            std::ofstream log(gameDataPath_ + "/tod-diagnostics.log", mode);
             if (log) {
                 log << message << "\n---\n";
+                log.flush();
             }
         } catch (...) {
             // Logging is best-effort and must not interrupt rendering.
@@ -174,8 +178,10 @@ void RenderThread::shutdown() noexcept {
 void RenderThread::run() noexcept {
     setStatus("ENGINE_INITIALIZING");
 
+    setStatus("ENGINE_CREATE_BEGIN");
     try {
         engine_ = createEngine(data_);
+        setStatus(engine_ ? "ENGINE_CREATE_OK" : "ENGINE_CREATE_EMPTY");
     } catch (const std::exception& error) {
         __android_log_print(
             ANDROID_LOG_ERROR, kTag,
