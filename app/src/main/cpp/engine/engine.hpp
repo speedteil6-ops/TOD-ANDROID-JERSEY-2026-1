@@ -32,6 +32,11 @@ public:
         (void)enabled;
     }
 
+    // Enables a bounded diagnostic GPU workload; disabled by default.
+    virtual void setLoadTestEnabled(bool enabled) noexcept {
+        (void)enabled;
+    }
+
     // Called only after a frame has been successfully presented.
     virtual void onFramePresented() noexcept {}
 
