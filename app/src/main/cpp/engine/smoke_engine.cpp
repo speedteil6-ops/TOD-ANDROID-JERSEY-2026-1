@@ -28,6 +28,14 @@ namespace {
 
 constexpr char kTag[] = "TodModelPreview";
 
+void clearPendingGlErrors() noexcept {
+    // GL_CONTEXT_LOST may be reported repeatedly until the context is restored.
+    // Bound the drain so a lost context can never trap the render thread here.
+    for (unsigned int i = 0; i < 16; ++i) {
+        if (glGetError() == GL_NO_ERROR) break;
+    }
+}
+
 struct Vec3 {
     float x = 0.0F;
     float y = 0.0F;
@@ -1139,7 +1147,7 @@ public:
         glEnable(GL_DEPTH_TEST);
         glDepthFunc(GL_LEQUAL);
 
-        while (glGetError() != GL_NO_ERROR) {}
+        clearPendingGlErrors();
 
         gpuTextures_.assign(textures_.size(), 0);
         std::size_t uploadedTextures = 0;
