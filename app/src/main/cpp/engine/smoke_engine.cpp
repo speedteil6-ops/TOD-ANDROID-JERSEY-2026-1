@@ -479,27 +479,27 @@ bool prepareGeometry(
 
             // Humanoid skinned vertices are already in model space.
             // Rigid meshes are still local to their owning pivot.
-            const Vec3 position = mesh.skinned
+            const Vec3 boundsPosition = mesh.skinned
                 ? bindPosition : transformPoint(bindPivot, bindPosition);
-            const Vec3 normal = mesh.skinned
-                ? normalize(bindNormal)
-                : normalize(rotate(bindPivot.rotation, bindNormal));
 
-            if (!std::isfinite(position.x)
-                || !std::isfinite(position.y)
-                || !std::isfinite(position.z)) {
+            if (!std::isfinite(boundsPosition.x)
+                || !std::isfinite(boundsPosition.y)
+                || !std::isfinite(boundsPosition.z)) {
                 return false;
             }
 
-            minimum.x = std::min(minimum.x, position.x);
-            minimum.y = std::min(minimum.y, position.y);
-            minimum.z = std::min(minimum.z, position.z);
-            maximum.x = std::max(maximum.x, position.x);
-            maximum.y = std::max(maximum.y, position.y);
-            maximum.z = std::max(maximum.z, position.z);
+            minimum.x = std::min(minimum.x, boundsPosition.x);
+            minimum.y = std::min(minimum.y, boundsPosition.y);
+            minimum.z = std::min(minimum.z, boundsPosition.z);
+            maximum.x = std::max(maximum.x, boundsPosition.x);
+            maximum.y = std::max(maximum.y, boundsPosition.y);
+            maximum.z = std::max(maximum.z, boundsPosition.z);
 
+            // Keep rigid vertices in pivot-local space. buildGpuVertices
+            // applies the animated pivot exactly once for each rendered frame.
             mesh.vertices.push_back({
-                position, normal, {vertex.uv0[0], vertex.uv0[1]}
+                bindPosition, normalize(bindNormal),
+                {vertex.uv0[0], vertex.uv0[1]}
             });
         }
         if (!mesh.vertices.empty()) output.push_back(std::move(mesh));
