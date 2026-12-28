@@ -285,6 +285,33 @@ std::size_t animationBoneCoverage(
     return matched;
 }
 
+// Count tracks whose sampled keys actually change. A clip with duplicated
+// keys (such as a two-frame static "idle pose") is not a playable animation.
+std::size_t animationMovingTrackCount(
+    const assets::AnimationResource& animation) noexcept {
+    std::size_t movingTracks = 0;
+    for (const auto& track : animation.tracks) {
+        bool moving = false;
+        for (std::size_t i = 1; i < track.positions.size() && !moving; ++i) {
+            const auto& a = track.positions[i - 1].value;
+            const auto& b = track.positions[i].value;
+            const float dx = b.x - a.x;
+            const float dy = b.y - a.y;
+            const float dz = b.z - a.z;
+            moving = dx * dx + dy * dy + dz * dz > 1.0e-8F;
+        }
+        for (std::size_t i = 1; i < track.rotations.size() && !moving; ++i) {
+            const auto& a = track.rotations[i - 1].value;
+            const auto& b = track.rotations[i].value;
+            const float dot = std::fabs(
+                a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w);
+            moving = 1.0F - std::min(1.0F, dot) > 1.0e-5F;
+        }
+        if (moving) ++movingTracks;
+    }
+    return movingTracks;
+}
+
 int animationNamePreference(std::string_view rawName) {
     const std::string name = lowerText(std::string(rawName));
     int score = 0;
@@ -319,7 +346,9 @@ bool loadSharedAnimation(
         assets::AnimationResource best;
         std::string bestName;
         std::size_t bestCoverage = 0;
+        std::size_t bestMovingTracks = 0;
         int bestNamePreference = std::numeric_limits<int>::min();
+        std::size_t staticOnlyCandidates = 0;
         std::string candidateInventory;
         std::size_t inventoriedCandidates = 0;
         std::size_t mainFiles = 0;
@@ -402,6 +431,8 @@ bool loadSharedAnimation(
                 }
                 const std::size_t coverage =
                     animationBoneCoverage(pivots, candidate);
+                const std::size_t movingTracks =
+                    animationMovingTrackCount(candidate);
                 const int namePreference =
                     animationNamePreference(asset.name);
                 if (inventoriedCandidates < 16) {
@@ -411,6 +442,8 @@ bool loadSharedAnimation(
                     candidateInventory += std::to_string(coverage);
                     candidateInventory += "/";
                     candidateInventory += std::to_string(namedPivotCount);
+                    candidateInventory += ", movingTracks=";
+                    candidateInventory += std::to_string(movingTracks);
                     candidateInventory += ", frames=";
                     candidateInventory += std::to_string(candidate.frameCount);
                     candidateInventory += ", nameScore=";
@@ -418,13 +451,25 @@ bool loadSharedAnimation(
                     candidateInventory += "]";
                     ++inventoriedCandidates;
                 }
+
+                // A filename preference must never make a static pose playable.
+                if (movingTracks == 0) {
+                    ++staticOnlyCandidates;
+                    continue;
+                }
+
                 if (coverage > bestCoverage
                     || (coverage == bestCoverage
                         && namePreference > bestNamePreference)
                     || (coverage == bestCoverage
                         && namePreference == bestNamePreference
+                        && movingTracks > bestMovingTracks)
+                    || (coverage == bestCoverage
+                        && namePreference == bestNamePreference
+                        && movingTracks == bestMovingTracks
                         && candidate.frameCount > best.frameCount)) {
                     bestCoverage = coverage;
+                    bestMovingTracks = movingTracks;
                     bestNamePreference = namePreference;
                     bestName = asset.name;
                     bestTrackNames.clear();
@@ -448,12 +493,14 @@ bool loadSharedAnimation(
         report << "Animation records: " << animationDescriptors
                << "\nDecoded: " << decodedAnimations
                << "\nRejected: " << parseFailures;
+        report << "\nStatic-only clips rejected: " << staticOnlyCandidates;
         if (best.frameCount == 0 || bestCoverage < 4) {
-            report << "\nNo sufficiently mapped original animation clip."
+            report << "\nNo sufficiently mapped original moving animation clip."
                    << "\nBest match: "
                    << (bestName.empty() ? "none" : bestName)
                    << "\nBest frames: " << best.frameCount
                    << "\nBest matched bones: " << bestCoverage
+                   << "\nBest moving tracks: " << bestMovingTracks
                    << "\nBest channel names: "
                    << (bestTrackNames.empty() ? "none" : bestTrackNames);
             if (!firstFailure.empty()) {
@@ -472,7 +519,8 @@ bool loadSharedAnimation(
         }
 
         output = std::move(best);
-        report << "\nClip: " << bestName
+        report << "\nSelected moving tracks: " << bestMovingTracks
+               << "\nClip: " << bestName
                << "\nFrame rate: " << output.frameRate
                << "\nFrames: " << output.frameCount
                << "\nChannels: " << output.tracks.size()
