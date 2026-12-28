@@ -1,5 +1,6 @@
 #include "engine/engine.hpp"
 #include "assets/model_reader.hpp"
+#include "assets/animation_reader.hpp"
 #include "assets/texture_asset_decoder.hpp"
 
 #include <GLES3/gl3.h>
@@ -96,9 +97,14 @@ Quat multiply(Quat a, Quat b) noexcept {
 }
 
 Vec3 rotate(Quat q, Vec3 v) noexcept {
+    q = normalize(q);
     const Vec3 u{q.x, q.y, q.z};
     const Vec3 t = mul(cross(u, v), 2.0F);
     return add(v, add(mul(t, q.w), cross(u, t)));
+}
+
+Quat conjugate(Quat q) noexcept {
+    return {-q.x, -q.y, -q.z, q.w};
 }
 
 struct Transform {
@@ -128,9 +134,12 @@ struct CpuVertex {
 struct CpuMesh {
     std::vector<CpuVertex> vertices;
     std::vector<std::uint16_t> indices;
+    std::vector<assets::ModelSkinWeights> skin;
     assets::ModelPrimitive primitive =
         assets::ModelPrimitive::triangleList;
+    std::uint32_t pivotIndex = 0;
     std::int32_t textureIndex = -1;
+    bool skinned = false;
 };
 
 struct GpuVertex {
@@ -148,6 +157,7 @@ struct GpuMesh {
     GLsizei count = 0;
     GLenum primitive = GL_TRIANGLES;
     bool indexed = false;
+    std::vector<GpuVertex> dynamicVertices;
 };
 
 std::string textureKey(std::string value) {
@@ -172,10 +182,12 @@ std::string textureKey(std::string value) {
 }
 
 bool buildWorldTransforms(
-    const assets::ModelResource& model,
+    const std::vector<assets::ModelPivot>& pivots,
+    const std::vector<Transform>& local,
     std::vector<Transform>& world) {
 
-    const std::size_t count = model.pivots.size();
+    const std::size_t count = pivots.size();
+    if (local.size() != count) return false;
     world.resize(count);
     std::vector<std::uint8_t> state(count, 0);
 
@@ -186,30 +198,14 @@ bool buildWorldTransforms(
             if (state[index] == 1) return false;
 
             state[index] = 1;
-            const auto& pivot = model.pivots[index];
-
-            Transform local;
-            local.position = {
-                pivot.position[0],
-                pivot.position[1],
-                pivot.position[2]
-            };
-            local.rotation = normalize({
-                pivot.rotation[0],
-                pivot.rotation[1],
-                pivot.rotation[2],
-                pivot.rotation[3]
-            });
-
-            if (pivot.parentIndex >= 0) {
-                const auto parent =
-                    static_cast<std::size_t>(pivot.parentIndex);
+            const auto parentIndex = pivots[index].parentIndex;
+            if (parentIndex >= 0) {
+                const auto parent = static_cast<std::size_t>(parentIndex);
                 if (parent >= count || !visit(parent)) return false;
-                world[index] = combine(world[parent], local);
+                world[index] = combine(world[parent], local[index]);
             } else {
-                world[index] = local;
+                world[index] = local[index];
             }
-
             state[index] = 2;
             return true;
         };
@@ -217,25 +213,54 @@ bool buildWorldTransforms(
     for (std::size_t i = 0; i < count; ++i) {
         if (!visit(i)) return false;
     }
-
     return true;
+}
+
+bool buildBindPose(
+    const std::vector<assets::ModelPivot>& pivots,
+    std::vector<Transform>& local,
+    std::vector<Transform>& world) {
+
+    local.resize(pivots.size());
+    for (std::size_t i = 0; i < pivots.size(); ++i) {
+        const auto& pivot = pivots[i];
+        local[i].position = {
+            pivot.position[0], pivot.position[1], pivot.position[2]
+        };
+        // Kapow's stored bone rotations use the transposed convention.
+        local[i].rotation = normalize(conjugate({
+            pivot.rotation[0], pivot.rotation[1],
+            pivot.rotation[2], pivot.rotation[3]
+        }));
+    }
+    return buildWorldTransforms(pivots, local, world);
 }
 
 bool prepareGeometry(
     const assets::ModelResource& model,
-    std::vector<CpuMesh>& output) {
+    std::vector<CpuMesh>& output,
+    Vec3& modelCenter,
+    float& modelScale) {
 
     if (model.pivots.empty() || model.meshes.empty()) return false;
 
-    std::vector<Transform> world;
-    if (!buildWorldTransforms(model, world)) return false;
+    std::vector<Transform> bindLocal;
+    std::vector<Transform> bindWorld;
+    if (!buildBindPose(model.pivots, bindLocal, bindWorld)) return false;
+
+    bool hasLodZero = false;
+    for (const auto& source : model.meshes) {
+        if (!source.vertices.empty() && source.lodLevel == 0) {
+            hasLodZero = true;
+            break;
+        }
+    }
 
     Vec3 minimum{
         std::numeric_limits<float>::max(),
         std::numeric_limits<float>::max(),
         std::numeric_limits<float>::max()
     };
-
     Vec3 maximum{
         -std::numeric_limits<float>::max(),
         -std::numeric_limits<float>::max(),
@@ -243,85 +268,67 @@ bool prepareGeometry(
     };
 
     output.clear();
-
     for (const auto& source : model.meshes) {
         if (source.vertices.empty()) continue;
-        if (source.pivotIndex >= world.size()) return false;
+        if (hasLodZero && source.lodLevel != 0) continue;
+        if (source.pivotIndex >= bindWorld.size()) return false;
 
         CpuMesh mesh;
         mesh.primitive = source.primitive;
         mesh.indices = source.indices;
         mesh.textureIndex = source.textureIndex;
+        mesh.pivotIndex = source.pivotIndex;
+        mesh.skinned = source.skinned
+            && source.skin.size() == source.vertices.size();
+        if (mesh.skinned) mesh.skin = source.skin;
         mesh.vertices.reserve(source.vertices.size());
 
-        const Transform& transform = world[source.pivotIndex];
-
+        const Transform& bindPivot = bindWorld[source.pivotIndex];
         for (const auto& vertex : source.vertices) {
-            const Vec3 localPosition{
-                vertex.position[0],
-                vertex.position[1],
-                vertex.position[2]
+            const Vec3 bindPosition{
+                vertex.position[0], vertex.position[1], vertex.position[2]
+            };
+            const Vec3 bindNormal{
+                vertex.normal[0], vertex.normal[1], vertex.normal[2]
             };
 
-            const Vec3 localNormal{
-                vertex.normal[0],
-                vertex.normal[1],
-                vertex.normal[2]
-            };
+            // Humanoid skinned vertices are already in model space.
+            // Rigid meshes are still local to their owning pivot.
+            const Vec3 position = mesh.skinned
+                ? bindPosition : transformPoint(bindPivot, bindPosition);
+            const Vec3 normal = mesh.skinned
+                ? normalize(bindNormal)
+                : normalize(rotate(bindPivot.rotation, bindNormal));
 
-            const Vec3 position =
-                transformPoint(transform, localPosition);
-
-            const Vec3 normal =
-                normalize(rotate(transform.rotation, localNormal));
-
-            if (!std::isfinite(position.x) ||
-                !std::isfinite(position.y) ||
-                !std::isfinite(position.z)) {
+            if (!std::isfinite(position.x)
+                || !std::isfinite(position.y)
+                || !std::isfinite(position.z)) {
                 return false;
             }
 
             minimum.x = std::min(minimum.x, position.x);
             minimum.y = std::min(minimum.y, position.y);
             minimum.z = std::min(minimum.z, position.z);
-
             maximum.x = std::max(maximum.x, position.x);
             maximum.y = std::max(maximum.y, position.y);
             maximum.z = std::max(maximum.z, position.z);
 
             mesh.vertices.push_back({
-                position,
-                normal,
-                {vertex.uv0[0], vertex.uv0[1]}
+                position, normal, {vertex.uv0[0], vertex.uv0[1]}
             });
         }
-
-        output.push_back(std::move(mesh));
+        if (!mesh.vertices.empty()) output.push_back(std::move(mesh));
     }
 
     if (output.empty()) return false;
 
-    const Vec3 center = mul(add(minimum, maximum), 0.5F);
+    modelCenter = mul(add(minimum, maximum), 0.5F);
     const Vec3 extent = sub(maximum, minimum);
+    const float largest = std::max({extent.x, extent.y, extent.z});
+    if (!std::isfinite(largest) || largest < 0.000001F) return false;
 
-    const float largest = std::max({
-        extent.x, extent.y, extent.z
-    });
-
-    if (!std::isfinite(largest) || largest < 0.000001F) {
-        return false;
-    }
-
-    const float scale = 1.6F / largest;
-
-    for (auto& mesh : output) {
-        for (auto& vertex : mesh.vertices) {
-            vertex.position = mul(
-                sub(vertex.position, center), scale);
-        }
-    }
-
-    return true;
+    modelScale = 1.6F / largest;
+    return std::isfinite(modelScale) && modelScale > 0.0F;
 }
 
 bool loadModelTextures(
