@@ -63,15 +63,8 @@ GLenum GlesMeshBuffer::primitiveMode(
 }
 
 bool GlesMeshBuffer::upload(const assets::ModelMesh& mesh) noexcept {
-    release();
-
-    if (mesh.vertices.empty() ||
-        mesh.vertices.size() > static_cast<std::size_t>(
-            std::numeric_limits<GLsizei>::max()) ||
-        mesh.indices.size() > static_cast<std::size_t>(
-            std::numeric_limits<GLsizei>::max()) ||
-        !fitsGlSize(mesh.vertices.size(), sizeof(Vertex)) ||
-        !fitsGlSize(mesh.indices.size(), sizeof(std::uint16_t))) {
+    if (mesh.vertices.empty()) {
+        release();
         return false;
     }
 
@@ -86,6 +79,32 @@ bool GlesMeshBuffer::upload(const assets::ModelMesh& mesh) noexcept {
             std::copy(input.uv0.begin(), input.uv0.end(), output.uv0);
         }
     } catch (...) {
+        release();
+        return false;
+    }
+
+    return uploadDynamic(
+        vertices.data(), vertices.size(),
+        mesh.indices.empty() ? nullptr : mesh.indices.data(),
+        mesh.indices.size(), mesh.primitive);
+}
+
+bool GlesMeshBuffer::uploadDynamic(
+    const void* vertexData,
+    std::size_t vertexCount,
+    const std::uint16_t* indices,
+    std::size_t indexCount,
+    assets::ModelPrimitive primitive) noexcept {
+    release();
+
+    if (vertexData == nullptr || vertexCount == 0
+        || vertexCount > static_cast<std::size_t>(
+            std::numeric_limits<GLsizei>::max())
+        || indexCount > static_cast<std::size_t>(
+            std::numeric_limits<GLsizei>::max())
+        || (indexCount > 0 && indices == nullptr)
+        || !fitsGlSize(vertexCount, sizeof(Vertex))
+        || !fitsGlSize(indexCount, sizeof(std::uint16_t))) {
         return false;
     }
 
@@ -93,17 +112,16 @@ bool GlesMeshBuffer::upload(const assets::ModelMesh& mesh) noexcept {
     GLuint vertexBuffer = 0;
     GLuint indexBuffer = 0;
 
-    // Do not let an unrelated earlier GL error make this upload look failed.
     while (glGetError() != GL_NO_ERROR) {}
 
     glGenVertexArrays(1, &vao);
     glGenBuffers(1, &vertexBuffer);
-    if (!mesh.indices.empty()) {
+    if (indexCount > 0) {
         glGenBuffers(1, &indexBuffer);
     }
 
-    if (vao == 0 || vertexBuffer == 0 ||
-        (!mesh.indices.empty() && indexBuffer == 0)) {
+    if (vao == 0 || vertexBuffer == 0
+        || (indexCount > 0 && indexBuffer == 0)) {
         if (indexBuffer != 0) glDeleteBuffers(1, &indexBuffer);
         if (vertexBuffer != 0) glDeleteBuffers(1, &vertexBuffer);
         if (vao != 0) glDeleteVertexArrays(1, &vao);
@@ -114,8 +132,8 @@ bool GlesMeshBuffer::upload(const assets::ModelMesh& mesh) noexcept {
     glBindBuffer(GL_ARRAY_BUFFER, vertexBuffer);
     glBufferData(
         GL_ARRAY_BUFFER,
-        static_cast<GLsizeiptr>(vertices.size() * sizeof(Vertex)),
-        vertices.data(), GL_STATIC_DRAW);
+        static_cast<GLsizeiptr>(vertexCount * sizeof(Vertex)),
+        vertexData, GL_DYNAMIC_DRAW);
 
     constexpr GLsizei stride = static_cast<GLsizei>(sizeof(Vertex));
     glEnableVertexAttribArray(0);
@@ -131,13 +149,12 @@ bool GlesMeshBuffer::upload(const assets::ModelMesh& mesh) noexcept {
         2, 2, GL_FLOAT, GL_FALSE, stride,
         reinterpret_cast<const void*>(offsetof(Vertex, uv0)));
 
-    if (!mesh.indices.empty()) {
+    if (indexCount > 0) {
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indexBuffer);
         glBufferData(
             GL_ELEMENT_ARRAY_BUFFER,
-            static_cast<GLsizeiptr>(
-                mesh.indices.size() * sizeof(std::uint16_t)),
-            mesh.indices.data(), GL_STATIC_DRAW);
+            static_cast<GLsizeiptr>(indexCount * sizeof(std::uint16_t)),
+            indices, GL_STATIC_DRAW);
     }
 
     glBindVertexArray(0);
@@ -154,10 +171,29 @@ bool GlesMeshBuffer::upload(const assets::ModelMesh& mesh) noexcept {
     vao_ = vao;
     vertexBuffer_ = vertexBuffer;
     indexBuffer_ = indexBuffer;
-    mode_ = primitiveMode(mesh.primitive);
-    vertexCount_ = static_cast<GLsizei>(mesh.vertices.size());
-    indexCount_ = static_cast<GLsizei>(mesh.indices.size());
+    mode_ = primitiveMode(primitive);
+    vertexCount_ = static_cast<GLsizei>(vertexCount);
+    indexCount_ = static_cast<GLsizei>(indexCount);
     return true;
+}
+
+bool GlesMeshBuffer::updateVertices(
+    const void* vertexData,
+    std::size_t vertexCount) noexcept {
+    if (!ready() || vertexData == nullptr
+        || vertexCount != static_cast<std::size_t>(vertexCount_)
+        || !fitsGlSize(vertexCount, sizeof(Vertex))) {
+        return false;
+    }
+
+    while (glGetError() != GL_NO_ERROR) {}
+    glBindBuffer(GL_ARRAY_BUFFER, vertexBuffer_);
+    glBufferSubData(
+        GL_ARRAY_BUFFER, 0,
+        static_cast<GLsizeiptr>(vertexCount * sizeof(Vertex)),
+        vertexData);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    return glGetError() == GL_NO_ERROR;
 }
 
 void GlesMeshBuffer::draw() const noexcept {
