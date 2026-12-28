@@ -2,6 +2,7 @@
 #include "assets/model_reader.hpp"
 #include "assets/animation_reader.hpp"
 #include "assets/texture_asset_decoder.hpp"
+#include "engine/gles_mesh_buffer.hpp"
 
 #include <GLES3/gl3.h>
 #include <android/log.h>
@@ -194,14 +195,9 @@ struct GpuVertex {
 };
 
 struct GpuMesh {
-    GLuint vao = 0;
-    GLuint vertexBuffer = 0;
-    GLuint indexBuffer = 0;
+    GlesMeshBuffer geometry;
     GLuint texture = 0;
     std::int32_t textureIndex = -1;
-    GLsizei count = 0;
-    GLenum primitive = GL_TRIANGLES;
-    bool indexed = false;
     std::vector<GpuVertex> dynamicVertices;
 };
 
@@ -1275,90 +1271,12 @@ public:
                         source.textureIndex)];
             }
 
-            glGenVertexArrays(1, &gpu.vao);
-            glGenBuffers(1, &gpu.vertexBuffer);
-
-            if (!gpu.vao || !gpu.vertexBuffer) {
-                if (gpu.vao) glDeleteVertexArrays(1, &gpu.vao);
-
-                if (gpu.vertexBuffer) {
-                    glDeleteBuffers(1, &gpu.vertexBuffer);
-                }
-
-                graphicsError_ = "GPU_OBJECT_CREATE_FAILED";
-                releaseGraphics();
-                return false;
-            }
-
-            glBindVertexArray(gpu.vao);
-            glBindBuffer(GL_ARRAY_BUFFER, gpu.vertexBuffer);
-
-            glBufferData(
-                GL_ARRAY_BUFFER,
-                static_cast<GLsizeiptr>(
-                    gpu.dynamicVertices.size() * sizeof(GpuVertex)),
-                gpu.dynamicVertices.data(),
-                GL_DYNAMIC_DRAW);
-
-            glEnableVertexAttribArray(0);
-            glVertexAttribPointer(
-                0, 3, GL_FLOAT, GL_FALSE,
-                sizeof(GpuVertex),
-                reinterpret_cast<const void*>(
-                    offsetof(GpuVertex, position)));
-
-            glEnableVertexAttribArray(1);
-            glVertexAttribPointer(
-                1, 3, GL_FLOAT, GL_FALSE,
-                sizeof(GpuVertex),
-                reinterpret_cast<const void*>(
-                    offsetof(GpuVertex, normal)));
-
-            glEnableVertexAttribArray(2);
-            glVertexAttribPointer(
-                2, 2, GL_FLOAT, GL_FALSE,
-                sizeof(GpuVertex),
-                reinterpret_cast<const void*>(
-                    offsetof(GpuVertex, uv)));
-
-            if (gpu.indexed) {
-                glGenBuffers(1, &gpu.indexBuffer);
-
-                if (!gpu.indexBuffer) {
-                    glDeleteBuffers(1, &gpu.vertexBuffer);
-                    glDeleteVertexArrays(1, &gpu.vao);
-
-                    graphicsError_ = "INDEX_BUFFER_CREATE_FAILED";
-                    releaseGraphics();
-                    return false;
-                }
-
-                glBindBuffer(
-                    GL_ELEMENT_ARRAY_BUFFER, gpu.indexBuffer);
-
-                glBufferData(
-                    GL_ELEMENT_ARRAY_BUFFER,
-                    static_cast<GLsizeiptr>(
-                        source.indices.size() *
-                        sizeof(std::uint16_t)),
-                    source.indices.data(),
-                    GL_STATIC_DRAW);
-            }
-
-            const GLenum error = glGetError();
-
-            if (error != GL_NO_ERROR) {
-                __android_log_print(
-                    ANDROID_LOG_ERROR, kTag,
-                    "GPU mesh upload error: 0x%04x", error);
-
-                if (gpu.indexBuffer) {
-                    glDeleteBuffers(1, &gpu.indexBuffer);
-                }
-
-                glDeleteBuffers(1, &gpu.vertexBuffer);
-                glDeleteVertexArrays(1, &gpu.vao);
-
+            if (!gpu.geometry.uploadDynamic(
+                    gpu.dynamicVertices.data(),
+                    gpu.dynamicVertices.size(),
+                    source.indices.empty() ? nullptr : source.indices.data(),
+                    source.indices.size(),
+                    source.primitive)) {
                 graphicsError_ = "GPU_UPLOAD_FAILED";
                 releaseGraphics();
                 return false;
@@ -1598,8 +1516,6 @@ public:
         glActiveTexture(GL_TEXTURE0);
 
         for (const auto& mesh : gpuMeshes_) {
-            glBindVertexArray(mesh.vao);
-
             if (mesh.texture) {
                 glBindTexture(GL_TEXTURE_2D, mesh.texture);
                 glUniform1i(hasTextureLocation_, 1);
@@ -1608,16 +1524,7 @@ public:
                 glUniform1i(hasTextureLocation_, 0);
             }
 
-            if (mesh.indexed) {
-                glDrawElements(
-                    mesh.primitive,
-                    mesh.count,
-                    GL_UNSIGNED_SHORT,
-                    nullptr);
-            } else {
-                glDrawArrays(
-                    mesh.primitive, 0, mesh.count);
-            }
+            mesh.geometry.draw();
         }
 
         glBindVertexArray(0);
@@ -1625,6 +1532,9 @@ public:
     }
 
     void abandonGraphics() noexcept override {
+        for (auto& mesh : gpuMeshes_) {
+            mesh.geometry.abandon();
+        }
         gpuMeshes_.clear();
         gpuTextures_.clear();
 
@@ -1984,12 +1894,13 @@ private:
             for (std::size_t i = 0; i < gpuMeshes_.size(); ++i) {
                 auto& gpu = gpuMeshes_[i];
                 buildGpuVertices(meshes_[i], gpu.dynamicVertices);
-                glBindBuffer(GL_ARRAY_BUFFER, gpu.vertexBuffer);
-                glBufferSubData(
-                    GL_ARRAY_BUFFER, 0,
-                    static_cast<GLsizeiptr>(
-                        gpu.dynamicVertices.size() * sizeof(GpuVertex)),
-                    gpu.dynamicVertices.data());
+                if (!gpu.geometry.updateVertices(
+                        gpu.dynamicVertices.data(),
+                        gpu.dynamicVertices.size())) {
+                    __android_log_print(
+                        ANDROID_LOG_WARN, kTag,
+                        "Dynamic mesh update failed at mesh %zu", i);
+                }
             }
             glBindBuffer(GL_ARRAY_BUFFER, 0);
         } catch (...) {
@@ -2001,15 +1912,7 @@ private:
 
     void releaseGraphics() noexcept {
         for (auto& mesh : gpuMeshes_) {
-            if (mesh.indexBuffer) {
-                glDeleteBuffers(1, &mesh.indexBuffer);
-            }
-            if (mesh.vertexBuffer) {
-                glDeleteBuffers(1, &mesh.vertexBuffer);
-            }
-            if (mesh.vao) {
-                glDeleteVertexArrays(1, &mesh.vao);
-            }
+            mesh.geometry.release();
         }
 
         gpuMeshes_.clear();
