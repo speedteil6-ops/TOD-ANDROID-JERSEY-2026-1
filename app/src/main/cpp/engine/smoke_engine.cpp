@@ -90,7 +90,7 @@ Quat multiply(Quat a, Quat b) noexcept {
     return normalize({
         a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
         a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
-        a.w * b.z + a.x * b.w + a.y * b.x - a.z * b.y,
+        a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
         a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z
     });
 }
@@ -532,7 +532,6 @@ bool loadFirstModel(
                     continue;
                 }
 
-                // Ищем именно модель Рама.
                 std::string assetName = asset.name;
                 std::replace(
                     assetName.begin(), assetName.end(), '\\', '/');
@@ -663,9 +662,10 @@ void main() {
 
     float aspect = max(uAspect, 0.1);
 
+    // Сохраняем пропорции модели и расширяем горизонтальный обзор.
     vec2 fit = vec2(
-        min(1.0, aspect),
-        min(1.0, 1.0 / aspect)
+        min(1.0, 1.0 / aspect),
+        min(1.0, aspect)
     );
 
     gl_Position = vec4(
