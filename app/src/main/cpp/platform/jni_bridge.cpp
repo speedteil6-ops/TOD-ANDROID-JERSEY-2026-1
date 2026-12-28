@@ -16,6 +16,7 @@
 #include <string>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include <android/log.h>
 #include <android/native_window_jni.h>
@@ -96,6 +97,8 @@ Java_dev_todjersey_android_MainActivity_nativeValidateNaz(
         std::array<std::uint64_t, 11> typeCounts{};
         std::ostringstream catalog;
         std::ostringstream fragmentInspector;
+        std::ostringstream targetedFragmentInspection;
+        std::size_t targetedFragmentCount = 0;
         std::ostringstream cutsceneCandidates;
         std::size_t cutsceneCandidateCount = 0;
         std::ostringstream cutsceneDependencyIndex;
@@ -229,6 +232,51 @@ Java_dev_todjersey_android_MainActivity_nativeValidateNaz(
                     }
                 }
 
+                // Inspect only cutscene-control fragments identified by the resource index.
+                // Bounded printable strings are evidence only, not a decoded node graph.
+                const bool targetedCutsceneFragment =
+                    asset.type == tod::assets::MainAssetType::fragment
+                    && (lowerName.find("/cutsequences/cutscenes.fragment") != std::string::npos
+                        || lowerName.find("/cutscenes/") != std::string::npos
+                        || lowerName.find("cutscenedefault.fragment") != std::string::npos
+                        || lowerName.find("_movie.fragment") != std::string::npos);
+                if (targetedCutsceneFragment && targetedFragmentCount < 16) {
+                    auto payload = main->openPayload(assetIndex);
+                    targetedFragmentInspection << "\nTARGET " << asset.name
+                        << " | MAIN=" << entry.path
+                        << " | payload=" << assetIndex
+                        << " | bytes=" << (payload ? payload->size() : 0)
+                        << " | prefix=";
+                    appendHexBytes(targetedFragmentInspection, payload.get(), 0, 64);
+                    if (payload && payload->size() <= 65536) {
+                        std::vector<std::uint8_t> bytes(static_cast<std::size_t>(payload->size()));
+                        if (bytes.empty() || payload->readAt(0, bytes.data(), bytes.size())) {
+                            std::size_t strings = 0;
+                            for (std::size_t pos = 0; pos < bytes.size() && strings < 100;) {
+                                while (pos < bytes.size()
+                                    && (bytes[pos] < 0x20 || bytes[pos] > 0x7E)) ++pos;
+                                const std::size_t start = pos;
+                                while (pos < bytes.size()
+                                    && bytes[pos] >= 0x20 && bytes[pos] <= 0x7E) ++pos;
+                                if (pos - start >= 4) {
+                                    targetedFragmentInspection << "\n  str@" << start << ": ";
+                                    targetedFragmentInspection.write(
+                                        reinterpret_cast<const char*>(bytes.data() + start),
+                                        static_cast<std::streamsize>(pos - start));
+                                    ++strings;
+                                }
+                            }
+                            targetedFragmentInspection << "\n  printable-strings=" << strings;
+                        } else {
+                            targetedFragmentInspection << "\n  payload-read=FAILED";
+                        }
+                    } else {
+                        targetedFragmentInspection << "\n  string-scan=SKIPPED (payload over 64 KiB or unavailable)";
+                    }
+                    targetedFragmentInspection << "\n";
+                    ++targetedFragmentCount;
+                }
+
                 // Bounded raw samples only: no undocumented fragment layout is assumed.
                 if (isSharedMain && asset.type == tod::assets::MainAssetType::fragment
                     && fragmentDumpCount < 24) {
@@ -281,6 +329,10 @@ Java_dev_todjersey_android_MainActivity_nativeValidateNaz(
         if (fragmentDumpCount)
             out << "\n\nFRAGMENT RAW SAMPLES (" << fragmentDumpCount
                 << ", bounded hex; not decoded):\n" << fragmentInspector.str();
+        if (targetedFragmentCount)
+            out << "\n\nTARGETED CUTSCENE FRAGMENT INSPECTION (" << targetedFragmentCount
+                << "; bounded printable strings, not node decoding):\n"
+                << targetedFragmentInspection.str();
         return env->NewStringUTF(out.str().c_str());
 
     } catch (const std::exception& e) {
