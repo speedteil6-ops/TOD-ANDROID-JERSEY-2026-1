@@ -504,6 +504,7 @@ public final class MainActivity extends Activity
         engineReportButton.setEnabled(false);
         final String date = new SimpleDateFormat(
                 "yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
+        final String rendererSnapshot;
         String liveRendererStatus = rendererStatus.getText().toString();
         if (nativeHandle != 0 && nativeLoaded) {
             try {
@@ -512,61 +513,60 @@ public final class MainActivity extends Activity
                 liveRendererStatus = "STATUS_READ_FAILED: " + error.getMessage();
             }
         }
-        final String rendererSnapshot = liveRendererStatus;
-        final StringBuilder report = new StringBuilder();
-        report.append("TOD ANDROID JERSEY — ENGINE REPORT\n")
-                .append("Date: ").append(date).append("\n\n")
-                .append("[ANDROID DEVICE]\n")
-                .append("Manufacturer: ").append(Build.MANUFACTURER).append("\n")
-                .append("Model: ").append(Build.MODEL).append("\n")
-                .append("Device: ").append(Build.DEVICE).append("\n")
-                .append("Android: ").append(Build.VERSION.RELEASE)
-                .append(" (API ").append(Build.VERSION.SDK_INT).append(")\n")
-                .append("Supported ABIs: ");
-        for (int i = 0; i < Build.SUPPORTED_ABIS.length; ++i) {
-            if (i != 0) report.append(", ");
-            report.append(Build.SUPPORTED_ABIS[i]);
-        }
-        report.append("\n\n[ENGINE STATE]\n")
-                .append("Native library loaded: ").append(nativeLoaded).append("\n")
-                .append("Native engine handle active: ").append(nativeHandle != 0).append("\n")
-                .append("Renderer: ").append(rendererSnapshot).append("\n")
-                .append("Activity resumed: ").append(resumed).append("\n")
-                .append("Surface available: ").append(surfaceAvailable).append("\n")
-                .append("Surface size: ").append(surfaceWidth).append("x")
-                .append(surfaceHeight).append("\n")
-                .append("GPU load test: ")
-                .append(loadTestEnabled ? "ON" : "OFF").append("\n")
-                .append("User paused: ").append(userPaused).append("\n")
-                .append("\n[GAME DATA]\n");
-        File directory = new File(getFilesDir(), "game-data");
-        File archive = new File(directory, "blocks.naz");
-        report.append("Game-data directory exists: ").append(directory.isDirectory()).append("\n")
-                .append("blocks.naz exists: ").append(archive.isFile()).append("\n")
-                .append("blocks.naz size: ").append(archive.isFile() ? archive.length() : 0)
-                .append(" bytes\n")
-                .append("\n[APPLICATION STATUS]\n")
-                .append(status.getText()).append("\n");
-
+        rendererSnapshot = liveRendererStatus;
+        final File directory = new File(getFilesDir(), "game-data");
         ioExecutor.execute(() -> {
+            StringBuilder report = new StringBuilder();
+            report.append("TOD ANIMATION DIAGNOSTIC — SHORT REPORT\\n")
+                    .append("Date: ").append(date).append("\\n")
+                    .append("Device: ").append(Build.MANUFACTURER).append(" ")
+                    .append(Build.MODEL).append(" / Android ")
+                    .append(Build.VERSION.RELEASE).append("\\n")
+                    .append("Renderer: ").append(rendererSnapshot).append("\\n")
+                    .append("Ram preview: ").append(ramPreviewEnabled).append("\\n")
+                    .append("Original animation requested: ")
+                    .append(originalAnimationEnabled).append("\\n")
+                    .append("User paused: ").append(userPaused).append("\\n")
+                    .append("blocks.naz present: ")
+                    .append(new File(directory, "blocks.naz").isFile()).append("\\n")
+                    .append("\\n[ANIMATION-RELATED LOG LINES ONLY]\\n");
             File logFile = new File(directory, "tod-diagnostics.log");
-            report.append("\n[RECENT ENGINE LOG — LAST 48 KB]\n");
+            int matched = 0;
             if (logFile.isFile()) {
-                try (java.io.RandomAccessFile input =
-                             new java.io.RandomAccessFile(logFile, "r")) {
-                    long start = Math.max(0, input.length() - 48 * 1024);
-                    input.seek(start);
-                    byte[] buffer = new byte[4096];
-                    int count;
-                    while ((count = input.read(buffer)) != -1) {
-                        report.append(new String(buffer, 0, count, "UTF-8"));
+                final String[] terms = {
+                    "animation", "anim_", "clip", "frame", "track",
+                    "bone", "channel", "key", "pose", "ram"
+                };
+                try (java.io.BufferedReader reader = new java.io.BufferedReader(
+                        new java.io.InputStreamReader(
+                                new FileInputStream(logFile), "UTF-8"))) {
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        String lower = line.toLowerCase(Locale.US);
+                        boolean relevant = false;
+                        for (String term : terms) {
+                            if (lower.contains(term)) {
+                                relevant = true;
+                                break;
+                            }
+                        }
+                        if (!relevant) continue;
+                        if (line.length() > 500) line = line.substring(0, 500) + " [TRUNCATED]";
+                        report.append(line).append('\\n');
+                        if (++matched >= 120) {
+                            report.append("[STOPPED AFTER 120 MATCHING LINES]\\n");
+                            break;
+                        }
                     }
                 } catch (Exception error) {
-                    report.append("Could not read engine log: ")
-                            .append(error.getMessage()).append("\n");
+                    report.append("LOG READ FAILED: ").append(error.getMessage()).append('\\n');
                 }
             } else {
-                report.append("Engine log not found.\n");
+                report.append("tod-diagnostics.log not found.\\n");
+            }
+            if (matched == 0) {
+                report.append("No animation-related lines found in the log.\\n")
+                        .append("This is useful too: it means the current build is not persisting animation diagnostics.\\n");
             }
             final String completeReport = report.toString();
             runOnUiThread(() -> {
@@ -574,7 +574,7 @@ public final class MainActivity extends Activity
                 Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
                 intent.setType("text/plain");
-                intent.putExtra(Intent.EXTRA_TITLE, "tod-engine-report.txt");
+                intent.putExtra(Intent.EXTRA_TITLE, "tod-animation-report.txt");
                 engineReportButton.setEnabled(true);
                 startActivityForResult(intent, SAVE_ENGINE_REPORT);
             });
