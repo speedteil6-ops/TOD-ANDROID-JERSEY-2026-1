@@ -107,6 +107,8 @@ Quat conjugate(Quat q) noexcept {
     return {-q.x, -q.y, -q.z, q.w};
 }
 
+std::string lowerText(std::string value);
+
 Quat axisAngle(Vec3 axis, float radians) noexcept {
     axis = normalize(axis);
     const float half = radians * 0.5F;
@@ -1353,8 +1355,6 @@ public:
                     meshes_.begin(), meshes_.end(),
                     [](const CpuMesh& mesh) { return mesh.skinned; })
                << "\nProcedural animation targets: " << proceduralBoneCount_
-               << "\nProcedural animation: "
-               << (proceduralAnimationEnabled_ ? "ON" : "OFF")
                << "\n" << (animationDiagnostics_.empty()
                     ? "No compatible animation clip loaded"
                     : animationDiagnostics_);
