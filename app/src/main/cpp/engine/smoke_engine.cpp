@@ -1483,7 +1483,18 @@ public:
                    << " | texture: " << mesh.textureIndex
                    << " | weighted vertices: " << weightedVertices
                    << " | joints used: " << usedJointCount
-                   << " | " << (mesh.skinned ? "SKINNED" : "RIGID");
+                   << " | joint names: ";
+            bool firstJoint = true;
+            for (std::size_t jointIndex = 0;
+                 jointIndex < usedJoints.size(); ++jointIndex) {
+                if (!usedJoints[jointIndex]) continue;
+                if (!firstJoint) report << ", ";
+                firstJoint = false;
+                const std::string& jointName = pivots_[jointIndex].name;
+                report << "P" << jointIndex << ":"
+                       << (jointName.empty() ? "<unnamed>" : jointName);
+            }
+            report << " | " << (mesh.skinned ? "SKINNED" : "RIGID");
         }
         report << "\nMODEL TEXTURES"
                << "\nNames: " << textureNames_.size()
