@@ -1,6 +1,7 @@
 package dev.todjersey.android;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
@@ -15,6 +16,7 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.io.File;
@@ -41,7 +43,9 @@ public final class MainActivity extends Activity
     private Button importButton;
     private Button diagnosticsButton;
     private Button exportButton;
-    private Button proceduralButton;
+    private Button loadButton;
+    private Button logsButton;
+    private Button stopStartButton;
     private Button engineReportButton;
     private LinearLayout diagnosticsPanel;
 
@@ -50,7 +54,8 @@ public final class MainActivity extends Activity
     private boolean resumed = false;
     private boolean nativeLoaded = false;
     private boolean diagnosticsVisible = false;
-    private boolean proceduralAnimationEnabled = false;
+    private boolean loadTestEnabled = false;
+    private boolean userPaused = false;
 
     private Surface attachedSurface = null;
     private int surfaceWidth = 0;
@@ -101,8 +106,7 @@ public final class MainActivity extends Activity
     private static native String nativeValidateTextures(String directory);
     private static native String nativeValidateModels(String directory);
     private static native String nativeGetRendererStatus(long handle);
-    private static native void nativeSetProceduralAnimation(
-            long handle, boolean enabled);
+    private static native void nativeSetLoadTest(long handle, boolean enabled);
 
     private static native long nativeCreate(String directory);
     private static native boolean nativeSetSurface(long handle, Surface surface);
@@ -160,6 +164,49 @@ public final class MainActivity extends Activity
                 Gravity.TOP);
         root.addView(topBar, topParams);
 
+        LinearLayout actionBar = new LinearLayout(this);
+        actionBar.setOrientation(LinearLayout.HORIZONTAL);
+        actionBar.setGravity(Gravity.CENTER_VERTICAL);
+        actionBar.setPadding(6, 2, 6, 2);
+        actionBar.setBackgroundColor(0x990b1118);
+
+        loadButton = new Button(this);
+        loadButton.setText("Нагрузка: ВЫКЛ");
+        actionBar.addView(loadButton, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+
+        logsButton = new Button(this);
+        logsButton.setText("Логи");
+        actionBar.addView(logsButton, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+
+        stopStartButton = new Button(this);
+        stopStartButton.setText("СТОП");
+        actionBar.addView(stopStartButton, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+
+        engineReportButton = new Button(this);
+        engineReportButton.setText("Отчёт движка");
+        actionBar.addView(engineReportButton, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+
+        styleTopButton(loadButton);
+        styleTopButton(logsButton);
+        styleTopButton(stopStartButton);
+        styleTopButton(engineReportButton);
+
+        FrameLayout.LayoutParams actionParams = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP);
+        actionParams.topMargin = dp(50);
+        root.addView(actionBar, actionParams);
+
+        loadButton.setOnClickListener(v -> toggleLoadTest());
+        logsButton.setOnClickListener(v -> showLogs());
+        stopStartButton.setOnClickListener(v -> toggleUserPause());
+        engineReportButton.setOnClickListener(v -> exportEngineReport());
+
         diagnosticsPanel = new LinearLayout(this);
         diagnosticsPanel.setOrientation(LinearLayout.VERTICAL);
         diagnosticsPanel.setPadding(12, 8, 12, 8);
@@ -187,27 +234,6 @@ public final class MainActivity extends Activity
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        proceduralButton = new Button(this);
-        updateProceduralButtonText();
-        diagnosticsPanel.addView(proceduralButton,
-                new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT));
-        proceduralButton.setOnClickListener(v -> toggleProceduralAnimation());
-
-        engineReportButton = new Button(this);
-        engineReportButton.setText("Отчёт об движке");
-        engineReportButton.setAllCaps(false);
-        FrameLayout.LayoutParams engineReportParams =
-                new FrameLayout.LayoutParams(
-                        getResources().getDisplayMetrics().widthPixels / 3,
-                        FrameLayout.LayoutParams.WRAP_CONTENT,
-                        Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        engineReportParams.topMargin = dp(58);
-        engineReportButton.setElevation(dp(9));
-        root.addView(engineReportButton, engineReportParams);
-        engineReportButton.setOnClickListener(v -> exportEngineReport());
-
         FrameLayout.LayoutParams diagnosticsParams =
                 new FrameLayout.LayoutParams(
                         FrameLayout.LayoutParams.MATCH_PARENT,
@@ -225,22 +251,68 @@ public final class MainActivity extends Activity
         exportButton.setOnClickListener(v -> exportDiagnostics());
     }
 
-    private void updateProceduralButtonText() {
-        proceduralButton.setText(proceduralAnimationEnabled
-                ? "Процедурная анимация: ВКЛ"
-                : "Процедурная анимация: ВЫКЛ");
+    private void toggleLoadTest() {
+        loadTestEnabled = !loadTestEnabled;
+        loadButton.setText(loadTestEnabled ? "Нагрузка: ВКЛ" : "Нагрузка: ВЫКЛ");
+        if (nativeHandle != 0 && nativeLoaded) {
+            nativeSetLoadTest(nativeHandle, loadTestEnabled);
+        }
+        status.append(loadTestEnabled
+                ? "\nКонтролируемая GPU-нагрузка включена."
+                : "\nКонтролируемая GPU-нагрузка выключена.");
     }
 
-    private void toggleProceduralAnimation() {
-        proceduralAnimationEnabled = !proceduralAnimationEnabled;
-        updateProceduralButtonText();
+    private void toggleUserPause() {
+        userPaused = !userPaused;
+        stopStartButton.setText(userPaused ? "СТАРТ" : "СТОП");
         if (nativeHandle != 0 && nativeLoaded) {
-            nativeSetProceduralAnimation(
-                    nativeHandle, proceduralAnimationEnabled);
+            nativeSetResumed(nativeHandle, resumed && !userPaused);
         }
-        status.append(proceduralAnimationEnabled
-                ? "\nProcedural animation enabled."
-                : "\nProcedural animation disabled.");
+        status.append(userPaused
+                ? "\nРендер остановлен кнопкой пользователя."
+                : "\nРендер запущен кнопкой пользователя.");
+    }
+
+    private void showLogs() {
+        logsButton.setEnabled(false);
+        ioExecutor.execute(() -> {
+            String content;
+            File logFile = new File(
+                    new File(getFilesDir(), "game-data"), "tod-diagnostics.log");
+            if (!logFile.isFile()) {
+                content = "Файл логов пока не создан.";
+            } else {
+                try (java.io.RandomAccessFile input =
+                             new java.io.RandomAccessFile(logFile, "r")) {
+                    long start = Math.max(0, input.length() - 24 * 1024);
+                    input.seek(start);
+                    byte[] buffer = new byte[(int)(input.length() - start)];
+                    input.readFully(buffer);
+                    content = new String(buffer, "UTF-8");
+                } catch (Exception error) {
+                    content = "Не удалось прочитать лог: " + error.getMessage();
+                }
+            }
+
+            final String logText = content;
+            runOnUiThread(() -> {
+                logsButton.setEnabled(true);
+                TextView text = new TextView(this);
+                text.setText(logText);
+                text.setTextIsSelectable(true);
+                text.setTextSize(11);
+                text.setPadding(dp(12), dp(8), dp(12), dp(8));
+                ScrollView scroll = new ScrollView(this);
+                scroll.addView(text);
+                new AlertDialog.Builder(this)
+                        .setTitle("Последние логи движка")
+                        .setView(scroll)
+                        .setPositiveButton("Закрыть", null)
+                        .setNeutralButton("Сохранить отчёт", (dialog, which) ->
+                                exportDiagnostics())
+                        .show();
+            });
+        });
     }
 
     private int dp(int value) {
@@ -300,8 +372,8 @@ public final class MainActivity extends Activity
                 .append("Date: ").append(date).append('\n')
                 .append("Native library loaded: ").append(nativeLoaded).append('\n')
                 .append("Renderer status: Renderer: ").append(liveRendererStatus)
-                .append("\nProcedural animation enabled: ")
-                .append(proceduralAnimationEnabled)
+                .append("\nLoad test enabled: ").append(loadTestEnabled)
+                .append("\nUser paused: ").append(userPaused)
                 .append("\n\nAPPLICATION STATUS:\n")
                 .append(status.getText()).append("\n\n");
 
@@ -394,8 +466,9 @@ public final class MainActivity extends Activity
                 .append("Surface available: ").append(surfaceAvailable).append("\n")
                 .append("Surface size: ").append(surfaceWidth).append("x")
                 .append(surfaceHeight).append("\n")
-                .append("Procedural animation toggle: ")
-                .append(proceduralAnimationEnabled ? "ON" : "OFF").append("\n")
+                .append("GPU load test: ")
+                .append(loadTestEnabled ? "ON" : "OFF").append("\n")
+                .append("User paused: ").append(userPaused).append("\n")
                 .append("\n[GAME DATA]\n");
         File directory = new File(getFilesDir(), "game-data");
         File archive = new File(directory, "blocks.naz");
@@ -646,11 +719,10 @@ public final class MainActivity extends Activity
             return;
         }
 
-        nativeSetProceduralAnimation(
-                nativeHandle, proceduralAnimationEnabled);
+        nativeSetLoadTest(nativeHandle, loadTestEnabled);
         attachedSurface = null;
         surfaceRetryCount = 0;
-        nativeSetResumed(nativeHandle, resumed);
+        nativeSetResumed(nativeHandle, resumed && !userPaused);
         if (surfaceWidth <= 0 || surfaceHeight <= 0) {
             surfaceWidth = surfaceView.getWidth();
             surfaceHeight = surfaceView.getHeight();
@@ -793,7 +865,7 @@ public final class MainActivity extends Activity
         resumed = true;
         recordSurfaceEvent("CALLBACK onResume; nativeHandle=" + nativeHandle + ".");
         if (nativeHandle != 0) {
-            nativeSetResumed(nativeHandle, true);
+            nativeSetResumed(nativeHandle, !userPaused);
             // Do not assume SurfaceHolder has recreated its native Surface yet.
             // Retry after the view has completed the resume/layout transition.
             surfaceRetryCount = 0;
