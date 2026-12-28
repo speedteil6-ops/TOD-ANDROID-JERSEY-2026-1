@@ -16,7 +16,7 @@ void recordStage(const std::string& path, const char* stage) noexcept {
     try {
         std::ofstream log(path + "/tod-diagnostics.log", std::ios::out | std::ios::app);
         if (log) {
-            log << "EGL_STAGE: " << stage << "\\n---\\n";
+            log << "EGL_STAGE: " << stage << "\n---\n";
             log.flush();
         }
     } catch (...) {
