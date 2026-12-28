@@ -3,6 +3,8 @@
 #include <EGL/egl.h>
 #include <android/native_window.h>
 
+#include <string>
+
 namespace tod {
 
 // Create, use and destroy each session on its render thread.
@@ -14,7 +16,7 @@ public:
     EglSession(const EglSession&) = delete;
     EglSession& operator=(const EglSession&) = delete;
 
-    bool attach(ANativeWindow* window) noexcept;
+    bool attach(ANativeWindow* window, const std::string& diagnosticsPath) noexcept;
     bool querySize(int& width, int& height) const noexcept;
     bool swap() const noexcept;
     void reset() noexcept;
