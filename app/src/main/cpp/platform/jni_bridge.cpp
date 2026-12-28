@@ -98,6 +98,8 @@ Java_dev_todjersey_android_MainActivity_nativeValidateNaz(
         std::ostringstream fragmentInspector;
         std::ostringstream cutsceneCandidates;
         std::size_t cutsceneCandidateCount = 0;
+        std::ostringstream cutsceneDependencyIndex;
+        std::size_t cutsceneDependencyCount = 0;
         std::ostringstream levelFiles;
         std::size_t catalogLines = 0;
         std::size_t fragmentDumpCount = 0;
@@ -154,7 +156,7 @@ Java_dev_todjersey_android_MainActivity_nativeValidateNaz(
             std::transform(lowerMainPath.begin(), lowerMainPath.end(), lowerMainPath.begin(),
                 [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
             const bool isSharedMain = lowerMainPath.find("/shared/") != std::string::npos;
-            auto infoSource = isSharedMain ? main->openInfo() : nullptr;
+            auto infoSource = main->openInfo();
             for (std::size_t assetIndex = 0; assetIndex < assets->size(); ++assetIndex) {
                 const auto& asset = (*assets)[assetIndex];
                 const auto type = static_cast<std::size_t>(asset.type);
@@ -176,6 +178,27 @@ Java_dev_todjersey_android_MainActivity_nativeValidateNaz(
                     || asset.type == tod::assets::MainAssetType::fragment
                     || (asset.type == tod::assets::MainAssetType::streamedSoundInfo
                         && worldOrSceneName);
+
+                const bool cutsceneDependencyType =
+                    asset.type == tod::assets::MainAssetType::fragment
+                    || asset.type == tod::assets::MainAssetType::movie
+                    || asset.type == tod::assets::MainAssetType::cutscene
+                    || asset.type == tod::assets::MainAssetType::sound
+                    || asset.type == tod::assets::MainAssetType::streamedSoundInfo;
+                if (cutsceneDependencyType && cutsceneDependencyCount < 240) {
+                    auto dependencyPayload = main->openPayload(assetIndex);
+                    cutsceneDependencyIndex << typeNames[type] << " | " << entry.path
+                        << " | " << asset.name
+                        << " | info=" << asset.infoOffset
+                        << " | payload=" << assetIndex
+                        << " | bytes=" << (dependencyPayload ? dependencyPayload->size() : 0)
+                        << " | info-header=";
+                    appendHexBytes(cutsceneDependencyIndex, infoSource.get(), asset.infoOffset, 32);
+                    cutsceneDependencyIndex << " | payload-header=";
+                    appendHexBytes(cutsceneDependencyIndex, dependencyPayload.get(), 0, 32);
+                    cutsceneDependencyIndex << "\n";
+                    ++cutsceneDependencyCount;
+                }
 
                 const bool cutsceneRelatedName =
                     lowerName.find("cutsequence") != std::string::npos
@@ -238,6 +261,10 @@ Java_dev_todjersey_android_MainActivity_nativeValidateNaz(
             << "; bounded index, not playback validation):\n"
             << (cutsceneCandidates.tellp() > 0 ? cutsceneCandidates.str()
                                                : "No standalone movie/cutscene files or named MAIN candidates found");
+        out << "\n\nCUTSCENE DEPENDENCY INDEX (" << cutsceneDependencyCount
+            << "; bounded descriptors across MAIN files, not decoder validation):\n"
+            << (cutsceneDependencyCount ? cutsceneDependencyIndex.str()
+                                        : "No fragment/movie/cutscene/sound/streamedSoundInfo descriptors found");
         if (levelFileCount)
             out << "\n\nLEVEL / MISSION FILES (" << levelFileCount
                 << "):\n" << levelFiles.str();
