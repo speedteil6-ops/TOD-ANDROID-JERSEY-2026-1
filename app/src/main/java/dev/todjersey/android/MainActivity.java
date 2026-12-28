@@ -544,6 +544,7 @@ public final class MainActivity extends Activity
 
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
+        recordSurfaceEvent("CALLBACK surfaceCreated.");
         surfaceAvailable = true;
         surfaceRetryCount = 0;
         recordSurfaceEvent("Android Surface created.");
@@ -553,6 +554,7 @@ public final class MainActivity extends Activity
     @Override
     public void surfaceChanged(
             SurfaceHolder holder, int format, int width, int height) {
+        recordSurfaceEvent("CALLBACK surfaceChanged: " + width + "x" + height + ".");
         surfaceWidth = width;
         surfaceHeight = height;
         Surface current = holder.getSurface();
@@ -566,6 +568,7 @@ public final class MainActivity extends Activity
 
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
+        recordSurfaceEvent("CALLBACK surfaceDestroyed.");
         surfaceAvailable = false;
         attachedSurface = null;
         recordSurfaceEvent("Android Surface destroyed.");
@@ -583,6 +586,7 @@ public final class MainActivity extends Activity
     protected void onResume() {
         super.onResume();
         resumed = true;
+        recordSurfaceEvent("CALLBACK onResume; nativeHandle=" + nativeHandle + ".");
         if (nativeHandle != 0) {
             nativeSetResumed(nativeHandle, true);
             // Do not assume SurfaceHolder has recreated its native Surface yet.
@@ -600,6 +604,7 @@ public final class MainActivity extends Activity
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        recordSurfaceEvent("CALLBACK windowFocus=" + hasFocus + ".");
         if (hasFocus && resumed && nativeHandle != 0) {
             surfaceRetryCount = 0;
             mainHandler.removeCallbacks(surfaceAttachRetry);
@@ -610,6 +615,7 @@ public final class MainActivity extends Activity
 
     @Override
     protected void onPause() {
+        recordSurfaceEvent("CALLBACK onPause; nativeHandle=" + nativeHandle + ".");
         resumed = false;
         if (nativeHandle != 0) {
             nativeSetResumed(nativeHandle, false);
