@@ -316,21 +316,33 @@ bool loadSharedAnimation(
             if (progress && (scannedMains == 1 || scannedMains % 16 == 0)) {
                 progress("ANIMATION_SCAN_MAIN");
             }
+            if (progress) progress("ANIMATION_MAIN_DECODE_BEGIN");
             auto main = data.loadMain(archive, entry.path);
+            if (progress) progress(main.value ? "ANIMATION_MAIN_DECODE_OK" : "ANIMATION_MAIN_DECODE_FAILED");
             if (!main.value) continue;
             assets::ArchiveIssue indexIssue{};
+            if (progress) progress("ANIMATION_DESCRIPTOR_INDEX_BEGIN");
             auto descriptors = main.value->indexPcDescriptors(indexIssue);
+            if (progress) progress(descriptors ? "ANIMATION_DESCRIPTOR_INDEX_OK" : "ANIMATION_DESCRIPTOR_INDEX_FAILED");
             if (!descriptors) continue;
+            if (progress) progress("ANIMATION_INFO_OPEN_BEGIN");
             auto info = main.value->openInfo();
+            if (progress) progress(info ? "ANIMATION_INFO_OPEN_OK" : "ANIMATION_INFO_OPEN_FAILED");
             if (!info) continue;
 
+            std::size_t scannedAnimationAssets = 0;
             for (const auto& asset : *descriptors) {
                 if (asset.type != assets::MainAssetType::animation) continue;
                 ++animationDescriptors;
+                ++scannedAnimationAssets;
+                if (progress && (scannedAnimationAssets == 1 || scannedAnimationAssets % 8 == 0)) {
+                    progress("ANIMATION_RESOURCE_DECODE_BEGIN");
+                }
                 assets::AnimationResource candidate;
                 assets::ArchiveIssue readIssue{};
                 if (!reader.read(*info, asset.infoOffset,
                                  asset.name, candidate, readIssue)) {
+                    if (progress) progress("ANIMATION_RESOURCE_DECODE_REJECTED");
                     ++parseFailures;
                     if (firstFailure.empty()) {
                         firstFailure = readIssue.message
@@ -342,6 +354,7 @@ bool loadSharedAnimation(
                 }
 
                 ++decodedAnimations;
+                if (progress) progress("ANIMATION_RESOURCE_DECODE_OK");
                 const std::size_t coverage =
                     animationBoneCoverage(model, candidate);
                 if (coverage > bestCoverage
@@ -360,6 +373,7 @@ bool loadSharedAnimation(
             }
         }
 
+        if (progress) progress("ANIMATION_SCAN_COMPLETE");
         std::ostringstream report;
         report << "Animation records: " << animationDescriptors
                << "\nDecoded: " << decodedAnimations
