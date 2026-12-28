@@ -493,7 +493,10 @@ public final class MainActivity extends Activity
 
         surfaceAvailable = true;
         if (attachedSurface != surface) {
-            if (!nativeSetSurface(nativeHandle, surface)) {
+            recordSurfaceEvent("ATTACH_ATTEMPT: valid Surface; calling nativeSetSurface.");
+            boolean attached = nativeSetSurface(nativeHandle, surface);
+            recordSurfaceEvent("ATTACH_RESULT: nativeSetSurface=" + attached);
+            if (!attached) {
                 recordSurfaceEvent("Native Surface acquisition failed; retrying.");
                 mainHandler.removeCallbacks(surfaceAttachRetry);
                 mainHandler.postDelayed(surfaceAttachRetry, 250);
@@ -501,6 +504,8 @@ public final class MainActivity extends Activity
             }
             attachedSurface = surface;
             recordSurfaceEvent("Native Surface attached.");
+        } else {
+            recordSurfaceEvent("ATTACH_SKIPPED: Surface object already attached.");
         }
         if (surfaceWidth <= 0 || surfaceHeight <= 0) {
             surfaceWidth = surfaceView.getWidth();
@@ -517,8 +522,23 @@ public final class MainActivity extends Activity
     }
 
     private void recordSurfaceEvent(String message) {
+        String event = System.currentTimeMillis() + " JAVA: " + message;
         if (status != null) {
             status.append("\n" + message);
+        }
+        // Persist Android lifecycle events beside the native renderer log.
+        // This lets one exported report show both sides of Surface ownership.
+        try {
+            File directory = new File(getFilesDir(), "game-data");
+            if (!directory.isDirectory()) directory.mkdirs();
+            File logFile = new File(directory, "tod-diagnostics.log");
+            try (FileOutputStream output = new FileOutputStream(logFile, true)) {
+                output.write((event + "\n---\n").getBytes("UTF-8"));
+                output.flush();
+            }
+        } catch (Exception error) {
+            android.util.Log.w("TodActivity",
+                    "Could not append lifecycle diagnostics", error);
         }
     }
 
