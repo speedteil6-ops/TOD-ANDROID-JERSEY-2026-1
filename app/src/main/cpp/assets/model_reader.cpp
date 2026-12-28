@@ -360,6 +360,15 @@ bool readMesh(const BinaryReader& reader, std::uint64_t skinnedMesh,
               std::uint64_t& totalGeometryBytes,
               ModelMesh& mesh, ArchiveIssue& issue) {
     mesh.pivotIndex = pivotIndex;
+
+    // SkinnedMesh +0x38 stores flags; low five bits select the LOD.
+    std::uint32_t meshFlags = 0;
+    if (!readU32(reader, skinnedMesh + 0x38, meshFlags)) {
+        issue = {"Could not read model mesh flags", skinnedMesh + 0x38};
+        return false;
+    }
+    mesh.lodLevel = meshFlags & 0x1FU;
+
     // Kapow/Noesis uses material slot 0 when a submesh has no valid texture-set entry.
     if (!modelTextures.empty()) {
         mesh.textureIndex = 0;
