@@ -958,7 +958,7 @@ public final class MainActivity extends Activity
 
                 ArrayList<String> candidates = new ArrayList<>();
                 ArrayList<String> labels = new ArrayList<>();
-                for (String line : catalog.split("\\r?\\n")) {
+                for (String line : catalog.split("\\r?\n")) {
                     if (!line.startsWith("NAZ FILE | ")) continue;
                     String item = line.substring("NAZ FILE | ".length());
                     int sizeAt = item.lastIndexOf(" | size=");
@@ -978,13 +978,13 @@ public final class MainActivity extends Activity
                     scanReport = catalog.substring(scanStart);
                     if (scanReport.length() > 18000) {
                         scanReport = scanReport.substring(0, 18000)
-                                + "\\n[REPORT TRUNCATED AT 18000 CHARACTERS]";
+                                + "\n[REPORT TRUNCATED AT 18000 CHARACTERS]";
                     }
                 } else {
-                    scanReport = "BINK PAYLOAD SIGNATURE SCAN SECTION MISSING.\\n"
+                    scanReport = "BINK PAYLOAD SIGNATURE SCAN SECTION MISSING.\n"
                             + "The installed native library did not return the expected "
-                            + "scanner section.\\n"
-                            + "Native report header:\\n"
+                            + "scanner section.\n"
+                            + "Native report header:\n"
                             + catalog.substring(0, Math.min(catalog.length(), 3000));
                 }
 
@@ -993,7 +993,7 @@ public final class MainActivity extends Activity
                     output.write(scanReport.getBytes("UTF-8"));
                     output.getFD().sync();
                 } catch (Exception saveError) {
-                    scanReport += "\\n[REPORT SAVE FAILED: " + saveError.getMessage() + "]";
+                    scanReport += "\n[REPORT SAVE FAILED: " + saveError.getMessage() + "]";
                 }
 
                 final String finalScanReport = scanReport;
