@@ -104,6 +104,9 @@ Java_dev_todjersey_android_MainActivity_nativeValidateNaz(
         std::size_t cutsceneCandidateCount = 0;
         std::ostringstream cutsceneDependencyIndex;
         std::size_t cutsceneDependencyCount = 0;
+        std::ostringstream videoPayloadScan;
+        std::size_t videoPayloadsScanned = 0;
+        std::size_t videoSignaturesFound = 0;
         std::ostringstream levelFiles;
         std::size_t catalogLines = 0;
         std::size_t fragmentDumpCount = 0;
@@ -182,6 +185,66 @@ Java_dev_todjersey_android_MainActivity_nativeValidateNaz(
                     || asset.type == tod::assets::MainAssetType::fragment
                     || (asset.type == tod::assets::MainAssetType::streamedSoundInfo
                         && worldOrSceneName);
+
+                // Scan movie/cutscene payload bytes for Bink signatures without assuming
+                // that a referenced .bik path is stored as a standalone NAZ entry.
+                if (asset.type == tod::assets::MainAssetType::movie
+                    || asset.type == tod::assets::MainAssetType::cutscene) {
+                    auto videoPayload = main->openPayload(assetIndex);
+                    if (videoPayload && videoPayload->size() <= 256ULL * 1024ULL * 1024ULL) {
+                        ++videoPayloadsScanned;
+                        std::array<std::uint8_t, 64 * 1024 + 3> scanBuffer{};
+                        std::uint64_t scanOffset = 0;
+                        std::size_t payloadHits = 0;
+                        while (scanOffset < videoPayload->size() && payloadHits < 16) {
+                            const std::size_t carry = scanOffset == 0 ? 0 : 3;
+                            if (carry) {
+                                std::copy(scanBuffer.end() - static_cast<std::ptrdiff_t>(carry),
+                                          scanBuffer.end(), scanBuffer.begin());
+                            }
+                            const auto count = static_cast<std::size_t>(
+                                std::min<std::uint64_t>(64 * 1024, videoPayload->size() - scanOffset));
+                            if (!videoPayload->readAt(scanOffset, scanBuffer.data() + carry, count)) {
+                                videoPayloadScan << "READ_ERROR | " << asset.name
+                                    << " | offset=" << scanOffset << "\n";
+                                break;
+                            }
+                            const auto available = carry + count;
+                            for (std::size_t p = 0; p + 4 <= available && payloadHits < 16; ++p) {
+                                const bool bik = scanBuffer[p] == 'B' && scanBuffer[p + 1] == 'I'
+                                    && scanBuffer[p + 2] == 'K';
+                                const bool kb2 = scanBuffer[p] == 'K' && scanBuffer[p + 1] == 'B'
+                                    && scanBuffer[p + 2] == '2';
+                                if (bik || kb2) {
+                                    const std::uint64_t absolute = scanOffset - carry + p;
+                                    videoPayloadScan << (bik ? "BIK" : "KB2")
+                                        << "_SIGNATURE | " << entry.path << " | " << asset.name
+                                        << " | payload=" << assetIndex << " | offset=" << absolute
+                                        << " | tag=" << static_cast<char>(scanBuffer[p])
+                                        << static_cast<char>(scanBuffer[p + 1])
+                                        << static_cast<char>(scanBuffer[p + 2])
+                                        << static_cast<char>(scanBuffer[p + 3]) << "\n";
+                                    ++payloadHits;
+                                    ++videoSignaturesFound;
+                                }
+                            }
+                            scanOffset += count;
+                            if (count == 0) break;
+                            if (scanOffset < videoPayload->size()) {
+                                std::copy(scanBuffer.begin() + static_cast<std::ptrdiff_t>(available - carry),
+                                          scanBuffer.begin() + static_cast<std::ptrdiff_t>(available),
+                                          scanBuffer.end() - static_cast<std::ptrdiff_t>(carry));
+                            }
+                        }
+                        if (payloadHits == 0) {
+                            videoPayloadScan << "NO_BINK_SIGNATURE | " << asset.name
+                                << " | bytes=" << videoPayload->size() << "\n";
+                        }
+                    } else {
+                        videoPayloadScan << "SKIPPED | " << asset.name
+                            << " | payload missing or exceeds 256 MiB\n";
+                    }
+                }
 
                 const bool sceneNamedResource =
                     lowerName.find("cutsequence") != std::string::npos
@@ -330,6 +393,10 @@ Java_dev_todjersey_android_MainActivity_nativeValidateNaz(
         if (fragmentDumpCount)
             out << "\n\nFRAGMENT RAW SAMPLES (" << fragmentDumpCount
                 << ", bounded hex; not decoded):\n" << fragmentInspector.str();
+        out << "\n\nBINK PAYLOAD SIGNATURE SCAN (" << videoPayloadsScanned
+            << " movie/cutscene payloads; hits=" << videoSignaturesFound << "):\n"
+            << (videoPayloadScan.tellp() > 0 ? videoPayloadScan.str()
+                                             : "No movie/cutscene payloads were available to scan");
         if (targetedFragmentCount)
             out << "\n\nTARGETED CUTSCENE FRAGMENT INSPECTION (" << targetedFragmentCount
                 << "; bounded printable strings, not node decoding):\n"
