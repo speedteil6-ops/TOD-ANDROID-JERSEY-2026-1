@@ -478,6 +478,13 @@ Java_dev_todjersey_android_MainActivity_nativeSetProceduralAnimation(
 }
 
 extern "C" JNIEXPORT void JNICALL
+Java_dev_todjersey_android_MainActivity_nativeSetLoadTest(
+    JNIEnv*, jclass, jlong handle, jboolean enabled) {
+    if (const auto renderer = findRenderer(handle))
+        renderer->setLoadTestEnabled(enabled == JNI_TRUE);
+}
+
+extern "C" JNIEXPORT void JNICALL
 Java_dev_todjersey_android_MainActivity_nativeReloadResources(
     JNIEnv*, jclass, jlong handle) {
     if (const auto renderer = findRenderer(handle)) renderer->reloadResources();
