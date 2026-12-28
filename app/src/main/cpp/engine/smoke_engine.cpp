@@ -2134,6 +2134,227 @@ private:
     float aspect_ = 1.0F;
 };
 
+class StartupSceneEngine final : public Engine {
+public:
+    bool createGraphics() noexcept override {
+        graphicsError_[0] = '\0';
+        const GLuint vs = compileShader(
+            GL_VERTEX_SHADER, kVertexShader_, graphicsError_, sizeof(graphicsError_));
+        if (!vs) return false;
+        const GLuint fs = compileShader(
+            GL_FRAGMENT_SHADER, kFragmentShader_, graphicsError_, sizeof(graphicsError_));
+        if (!fs) {
+            glDeleteShader(vs);
+            return false;
+        }
+
+        program_ = glCreateProgram();
+        if (!program_) {
+            std::snprintf(graphicsError_, sizeof(graphicsError_),
+                          "%s", "STARTUP_SCENE_PROGRAM_CREATE_FAILED");
+            glDeleteShader(vs);
+            glDeleteShader(fs);
+            return false;
+        }
+        glAttachShader(program_, vs);
+        glAttachShader(program_, fs);
+        glLinkProgram(program_);
+        glDeleteShader(vs);
+        glDeleteShader(fs);
+
+        GLint linked = GL_FALSE;
+        glGetProgramiv(program_, GL_LINK_STATUS, &linked);
+        if (linked != GL_TRUE) {
+            char log[768]{};
+            glGetProgramInfoLog(program_, sizeof(log), nullptr, log);
+            std::snprintf(graphicsError_, sizeof(graphicsError_),
+                          "STARTUP_SCENE_LINK_FAILED: %.700s", log);
+            glDeleteProgram(program_);
+            program_ = 0;
+            return false;
+        }
+
+        timeLocation_ = glGetUniformLocation(program_, "uTime");
+        loadLocation_ = glGetUniformLocation(program_, "uLoadTest");
+        glGenVertexArrays(1, &vao_);
+        if (!vao_) {
+            std::snprintf(graphicsError_, sizeof(graphicsError_),
+                          "%s", "STARTUP_SCENE_VAO_CREATE_FAILED");
+            glDeleteProgram(program_);
+            program_ = 0;
+            return false;
+        }
+        status_ = "STARTUP_SCENE_TEST_WAITING_FOR_FIRST_FRAME";
+        return true;
+    }
+
+    const char* graphicsError() const noexcept override {
+        return graphicsError_[0] ? graphicsError_ : "STARTUP_SCENE_GRAPHICS_FAILED";
+    }
+
+    const char* diagnostics() const noexcept override {
+        return status_.c_str();
+    }
+
+    void setLoadTestEnabled(bool enabled) noexcept override {
+        loadTestEnabled_ = enabled;
+        updateStatus(lastElapsedSeconds_);
+    }
+
+    void onFramePresented() noexcept override {
+        if (!firstFramePresented_) {
+            firstFramePresented_ = true;
+            updateStatus(lastElapsedSeconds_);
+        }
+    }
+
+    void resize(int width, int height) noexcept override {
+        glViewport(0, 0, width, height);
+    }
+
+    void render(FrameTime time) noexcept override {
+        lastElapsedSeconds_ = std::max(0.0, time.elapsedSeconds);
+        if (!program_) {
+            glClearColor(0.025F, 0.035F, 0.055F, 1.0F);
+            glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+            return;
+        }
+
+        glDisable(GL_DEPTH_TEST);
+        glUseProgram(program_);
+        glUniform1f(timeLocation_, static_cast<float>(lastElapsedSeconds_));
+        glUniform1f(loadLocation_, loadTestEnabled_ ? 1.0F : 0.0F);
+        glBindVertexArray(vao_);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        glBindVertexArray(0);
+        updateStatus(lastElapsedSeconds_);
+    }
+
+    void abandonGraphics() noexcept override {
+        if (vao_) glDeleteVertexArrays(1, &vao_);
+        if (program_) glDeleteProgram(program_);
+        vao_ = 0;
+        program_ = 0;
+        timeLocation_ = -1;
+        loadLocation_ = -1;
+    }
+
+private:
+    void updateStatus(double seconds) noexcept {
+        const int shown = static_cast<int>(std::min(10.0, seconds));
+        const char* phase = seconds >= 10.0
+            ? "STARTUP_SCENE_TEST_10S_REACHED"
+            : "STARTUP_SCENE_TEST";
+        std::snprintf(statusBuffer_, sizeof(statusBuffer_),
+                      "%s | %d/10s | firstFrame=%s | loadTest=%s",
+                      phase, shown,
+                      firstFramePresented_ ? "yes" : "no",
+                      loadTestEnabled_ ? "ON" : "OFF");
+        try {
+            status_ = statusBuffer_;
+        } catch (...) {
+            // Diagnostics must not interrupt frame presentation.
+        }
+    }
+
+    static constexpr const char* kVertexShader_ = R"(
+#version 300 es
+precision highp float;
+out vec2 vUv;
+void main() {
+    vec2 p;
+    if (gl_VertexID == 0) p = vec2(-1.0, -1.0);
+    else if (gl_VertexID == 1) p = vec2(3.0, -1.0);
+    else p = vec2(-1.0, 3.0);
+    vUv = p * 0.5 + 0.5;
+    gl_Position = vec4(p, 0.0, 1.0);
+}
+)";
+
+    static constexpr const char* kFragmentShader_ = R"(
+#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform float uTime;
+uniform float uLoadTest;
+out vec4 outColor;
+
+float hash1(float x) {
+    return fract(sin(x * 127.1) * 43758.5453);
+}
+
+void main() {
+    vec2 uv = vUv;
+    float t = min(uTime, 10.0);
+
+    float horizon = 0.36 + 0.012 * sin(t * 0.35);
+    vec3 skyTop = vec3(0.035, 0.055, 0.105);
+    vec3 skyBottom = vec3(0.88, 0.255, 0.105);
+    vec3 color = mix(skyBottom, skyTop, smoothstep(horizon, 1.0, uv.y));
+
+    float sunDist = length((uv - vec2(0.73, 0.56)) * vec2(1.0, 1.25));
+    float sun = 1.0 - smoothstep(0.055, 0.09, sunDist);
+    color += vec3(1.0, 0.45, 0.16) * sun * 0.85;
+
+    float cityCell = floor(uv.x * 58.0);
+    float cityHeight = 0.035 + hash1(cityCell + 3.0) * 0.12;
+    float skyline = horizon + cityHeight;
+    float city = step(horizon, uv.y) * step(uv.y, skyline);
+    color = mix(color, vec3(0.075, 0.055, 0.065), city);
+
+    float mountain = horizon + 0.025 * sin(uv.x * 16.0)
+                   + 0.018 * sin(uv.x * 37.0 + 1.2);
+    float ridge = step(uv.y, mountain) * step(horizon - 0.025, uv.y);
+    color = mix(color, vec3(0.20, 0.095, 0.075), ridge);
+
+    vec3 ground = mix(vec3(0.36, 0.15, 0.085),
+                      vec3(0.13, 0.075, 0.065),
+                      smoothstep(0.0, horizon, uv.y));
+    color = mix(ground, color, step(horizon, uv.y));
+
+    float roadProgress = clamp((horizon - uv.y) / horizon, 0.0, 1.0);
+    float roadHalfWidth = mix(0.018, 0.43, roadProgress);
+    float road = 1.0 - smoothstep(roadHalfWidth, roadHalfWidth + 0.008,
+                                abs(uv.x - 0.5));
+    color = mix(color, vec3(0.065, 0.062, 0.065), road);
+    float centerDash = step(0.72, fract(roadProgress * 13.0 - t * 0.55));
+    float centerLine = road * centerDash
+                     * (1.0 - smoothstep(0.002, 0.009, abs(uv.x - 0.5)));
+    color = mix(color, vec3(0.95, 0.66, 0.28), centerLine);
+
+    float lights = step(0.985, hash1(floor(uv.x * 140.0) + 71.0))
+                 * city * (0.25 + 0.75 * sin(t * 0.7 + uv.x * 40.0));
+    color += vec3(1.0, 0.45, 0.15) * lights * 0.6;
+
+    if (uLoadTest > 0.5) {
+        vec2 p = uv * 3.0 + vec2(t * 0.025, 0.0);
+        float workload = 0.0;
+        for (int i = 0; i < 6; ++i) {
+            p = fract(p * 1.71 + 0.13);
+            workload += sin(p.x * 19.0 + p.y * 23.0 + float(i));
+        }
+        color += vec3(0.018, 0.012, 0.008) * abs(workload);
+    }
+
+    float vignette = smoothstep(0.95, 0.22, length((uv - 0.5) * vec2(0.9, 1.0)));
+    color *= 0.78 + 0.22 * vignette;
+    color += (hash1(floor(uv.x * 900.0 + uv.y * 1200.0) + t) - 0.5) * 0.012;
+    outColor = vec4(color, 1.0);
+}
+)";
+
+    GLuint program_ = 0;
+    GLuint vao_ = 0;
+    GLint timeLocation_ = -1;
+    GLint loadLocation_ = -1;
+    char graphicsError_[1024]{};
+    char statusBuffer_[192]{};
+    std::string status_ = "STARTUP_SCENE_TEST_CREATED";
+    double lastElapsedSeconds_ = 0.0;
+    bool firstFramePresented_ = false;
+    bool loadTestEnabled_ = false;
+};
+
 class FallbackEngine final : public Engine {
 public:
     bool createGraphics() noexcept override {
@@ -2158,71 +2379,11 @@ std::unique_ptr<Engine> createEngine(
     const assets::GameData& data,
     const std::function<void(const char*)>& progress) {
 
-    try {
-        assets::ModelResource model;
-        assets::AnimationResource animation;
-        std::vector<assets::RgbaImage> textures;
-        std::unique_ptr<assets::NazArchive> animationArchive;
-        std::string animationDiagnostics =
-            "Original animation scan is running in the background";
-
-        if (progress) progress("MODEL_LOADING_BEGIN");
-        if (!loadFirstModel(
-                data, model, textures, animationArchive, progress)) {
-            if (progress) progress("MODEL_LOADING_FAILED_FALLBACK");
-            return std::make_unique<FallbackEngine>();
-        }
-
-        if (progress) progress("GEOMETRY_PREPARE_BEGIN");
-        std::vector<CpuMesh> geometry;
-        std::vector<Vec3> meshExtents;
-        Vec3 modelCenter{};
-        Vec3 modelExtent{};
-        float modelScale = 1.0F;
-
-        if (!prepareGeometry(
-                model, geometry, modelCenter, modelExtent,
-                meshExtents, modelScale)) {
-            __android_log_print(
-                ANDROID_LOG_ERROR, kTag,
-                "Could not prepare model geometry");
-            return std::make_unique<FallbackEngine>();
-        }
-
-        if (progress) progress("GEOMETRY_PREPARE_OK");
-        __android_log_print(
-            ANDROID_LOG_INFO, kTag,
-            "Prepared geometry: %zu meshes; model textures: %zu; animation frames: %u",
-            geometry.size(), textures.size(), animation.frameCount);
-
-        return std::make_unique<ModelPreviewEngine>(
-            std::move(geometry),
-            std::move(meshExtents),
-            std::move(textures),
-            std::move(model.textures),
-            std::move(model.pivots),
-            std::move(animation),
-            modelCenter,
-            modelExtent,
-            modelScale,
-            std::move(animationDiagnostics),
-            data,
-            std::move(animationArchive),
-            progress);
-
-    } catch (const std::exception& error) {
-        __android_log_print(
-            ANDROID_LOG_ERROR, kTag,
-            "Engine creation failed: %s", error.what());
-        if (progress) progress("ENGINE_CREATE_STD_EXCEPTION_FALLBACK");
-        return std::make_unique<FallbackEngine>();
-    } catch (...) {
-        __android_log_print(
-            ANDROID_LOG_ERROR, kTag,
-            "Engine creation failed: unknown");
-        if (progress) progress("ENGINE_CREATE_UNKNOWN_EXCEPTION_FALLBACK");
-        return std::make_unique<FallbackEngine>();
-    }
+    (void)data;
+    if (progress) progress("STARTUP_SCENE_TEST_BEGIN");
+    auto engine = std::make_unique<StartupSceneEngine>();
+    if (progress) progress("STARTUP_SCENE_TEST_CREATED");
+    return engine;
 }
 
 } // namespace tod
