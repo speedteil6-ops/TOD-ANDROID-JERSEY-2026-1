@@ -1409,6 +1409,200 @@ public:
     }
 
 private:
+    static Quat slerp(Quat a, Quat b, float t) noexcept {
+        a = normalize(a);
+        b = normalize(b);
+        float cosine = a.x * b.x + a.y * b.y
+            + a.z * b.z + a.w * b.w;
+        if (cosine < 0.0F) {
+            b = {-b.x, -b.y, -b.z, -b.w};
+            cosine = -cosine;
+        }
+        cosine = std::clamp(cosine, -1.0F, 1.0F);
+        if (cosine > 0.9995F) {
+            return normalize({
+                a.x + (b.x - a.x) * t,
+                a.y + (b.y - a.y) * t,
+                a.z + (b.z - a.z) * t,
+                a.w + (b.w - a.w) * t
+            });
+        }
+        const float angle = std::acos(cosine);
+        const float sine = std::sin(angle);
+        if (std::fabs(sine) < 1.0e-6F) return a;
+        const float wa = std::sin((1.0F - t) * angle) / sine;
+        const float wb = std::sin(t * angle) / sine;
+        return normalize({
+            a.x * wa + b.x * wb,
+            a.y * wa + b.y * wb,
+            a.z * wa + b.z * wb,
+            a.w * wa + b.w * wb
+        });
+    }
+
+    static Vec3 samplePosition(
+        const std::vector<assets::AnimationPositionKey>& keys,
+        std::size_t frame0, std::size_t frame1, float alpha,
+        Vec3 fallback) noexcept {
+        if (keys.empty()) return fallback;
+        const auto& a = keys[std::min(frame0, keys.size() - 1)].value;
+        const auto& b = keys[std::min(frame1, keys.size() - 1)].value;
+        return {
+            a.x + (b.x - a.x) * alpha,
+            a.y + (b.y - a.y) * alpha,
+            a.z + (b.z - a.z) * alpha
+        };
+    }
+
+    static Quat sampleRotation(
+        const std::vector<assets::AnimationRotationKey>& keys,
+        std::size_t frame0, std::size_t frame1, float alpha,
+        Quat fallback) noexcept {
+        if (keys.empty()) return fallback;
+        const auto& a = keys[std::min(frame0, keys.size() - 1)].value;
+        const auto& b = keys[std::min(frame1, keys.size() - 1)].value;
+        return slerp({a.x, a.y, a.z, a.w},
+                     {b.x, b.y, b.z, b.w}, alpha);
+    }
+
+    bool buildPose(double elapsedSeconds) {
+        if (!bindPoseValid_ || bindLocal_.size() != pivots_.size()
+            || bindWorld_.size() != pivots_.size()) {
+            return false;
+        }
+
+        localPoseScratch_ = bindLocal_;
+        if (animation_.frameCount > 0 && !boneTracks_.empty()) {
+            const double fps = animation_.frameRate > 0.0F
+                ? static_cast<double>(animation_.frameRate) : 30.0;
+            const double framePosition = std::fmod(
+                std::max(0.0, elapsedSeconds) * fps,
+                static_cast<double>(animation_.frameCount));
+            const auto frame0 = static_cast<std::size_t>(
+                std::floor(framePosition));
+            const auto frame1 = (frame0 + 1U) % animation_.frameCount;
+            const float alpha = static_cast<float>(
+                framePosition - static_cast<double>(frame0));
+
+            for (std::size_t i = 0; i < boneTracks_.size(); ++i) {
+                const auto* track = boneTracks_[i];
+                if (!track) continue;
+
+                localPoseScratch_[i].position = samplePosition(
+                    track->positions, frame0, frame1, alpha,
+                    bindLocal_[i].position);
+                if (!track->rotations.empty()) {
+                    const Quat raw = sampleRotation(
+                        track->rotations, frame0, frame1, alpha,
+                        conjugate(bindLocal_[i].rotation));
+                    localPoseScratch_[i].rotation =
+                        normalize(conjugate(raw));
+                }
+            }
+        }
+
+        if (!buildWorldTransforms(
+                pivots_, localPoseScratch_, animatedWorldScratch_)) {
+            return false;
+        }
+
+        skinMatricesScratch_.resize(bindWorld_.size());
+        for (std::size_t i = 0; i < bindWorld_.size(); ++i) {
+            skinMatricesScratch_[i] = combine(
+                animatedWorldScratch_[i], inverseTransform(bindWorld_[i]));
+        }
+        return true;
+    }
+
+    void buildGpuVertices(
+        const CpuMesh& source,
+        std::vector<GpuVertex>& output) const {
+        if (output.size() != source.vertices.size()) {
+            output.resize(source.vertices.size());
+        }
+
+        for (std::size_t vertexIndex = 0;
+             vertexIndex < source.vertices.size(); ++vertexIndex) {
+            const auto& vertex = source.vertices[vertexIndex];
+            Vec3 position{};
+            Vec3 normal{};
+            float totalWeight = 0.0F;
+
+            if (source.skinned && vertexIndex < source.skin.size()) {
+                const auto& weights = source.skin[vertexIndex];
+                const auto influenceCount = std::min<std::size_t>(
+                    weights.influenceCount, 4);
+                for (std::size_t influence = 0;
+                     influence < influenceCount; ++influence) {
+                    const auto joint = weights.joints[influence];
+                    const float weight = weights.weights[influence];
+                    if (joint >= skinMatricesScratch_.size()
+                        || !std::isfinite(weight) || weight <= 0.0F) {
+                        continue;
+                    }
+                    const auto& matrix = skinMatricesScratch_[joint];
+                    position = add(position,
+                        mul(transformPoint(matrix, vertex.position), weight));
+                    normal = add(normal,
+                        mul(rotate(matrix.rotation, vertex.normal), weight));
+                    totalWeight += weight;
+                }
+            }
+
+            if (totalWeight > 1.0e-6F) {
+                position = mul(position, 1.0F / totalWeight);
+                normal = normalize(normal);
+            } else {
+                const auto pivot = std::min<std::size_t>(
+                    source.pivotIndex,
+                    animatedWorldScratch_.empty()
+                        ? 0 : animatedWorldScratch_.size() - 1);
+                if (animatedWorldScratch_.empty()) {
+                    position = vertex.position;
+                    normal = vertex.normal;
+                } else {
+                    position = transformPoint(
+                        animatedWorldScratch_[pivot], vertex.position);
+                    normal = normalize(rotate(
+                        animatedWorldScratch_[pivot].rotation, vertex.normal));
+                }
+            }
+
+            position = mul(sub(position, modelCenter_), modelScale_);
+            normal = normalize(normal);
+            output[vertexIndex] = {
+                {position.x, position.y, position.z},
+                {normal.x, normal.y, normal.z},
+                {vertex.uv[0], vertex.uv[1]}
+            };
+        }
+    }
+
+    void updateDynamicBuffers(double elapsedSeconds) noexcept {
+        try {
+            if (!buildPose(elapsedSeconds)
+                || gpuMeshes_.size() != meshes_.size()) {
+                return;
+            }
+
+            for (std::size_t i = 0; i < gpuMeshes_.size(); ++i) {
+                auto& gpu = gpuMeshes_[i];
+                buildGpuVertices(meshes_[i], gpu.dynamicVertices);
+                glBindBuffer(GL_ARRAY_BUFFER, gpu.vertexBuffer);
+                glBufferSubData(
+                    GL_ARRAY_BUFFER, 0,
+                    static_cast<GLsizeiptr>(
+                        gpu.dynamicVertices.size() * sizeof(GpuVertex)),
+                    gpu.dynamicVertices.data());
+            }
+            glBindBuffer(GL_ARRAY_BUFFER, 0);
+        } catch (...) {
+            __android_log_print(
+                ANDROID_LOG_ERROR, kTag,
+                "CPU animation/skinning update failed");
+        }
+    }
+
     void releaseGraphics() noexcept {
         for (auto& mesh : gpuMeshes_) {
             if (mesh.indexBuffer) {
@@ -1449,6 +1643,19 @@ private:
     std::vector<CpuMesh> meshes_;
     std::vector<assets::RgbaImage> textures_;
     std::vector<std::string> textureNames_;
+    std::vector<assets::ModelPivot> pivots_;
+    assets::AnimationResource animation_;
+    std::vector<Transform> bindLocal_;
+    std::vector<Transform> bindWorld_;
+    std::vector<Transform> localPoseScratch_;
+    std::vector<Transform> animatedWorldScratch_;
+    std::vector<Transform> skinMatricesScratch_;
+    std::vector<const assets::AnimationTrack*> boneTracks_;
+    Vec3 modelCenter_{};
+    float modelScale_ = 1.0F;
+    std::size_t mappedBoneCount_ = 0;
+    bool bindPoseValid_ = true;
+    std::string animationDiagnostics_;
     std::string diagnostics_;
 
     std::vector<GpuMesh> gpuMeshes_;
