@@ -548,10 +548,14 @@ public final class MainActivity extends Activity
     public void surfaceDestroyed(SurfaceHolder holder) {
         surfaceAvailable = false;
         attachedSurface = null;
-        mainHandler.removeCallbacks(surfaceAttachRetry);
         recordSurfaceEvent("Android Surface destroyed.");
         if (nativeHandle != 0) {
             nativeSetSurface(nativeHandle, null);
+            // Surface recreation may happen after onResume. Keep retrying instead
+            // of cancelling the only pending attempt during lifecycle callbacks.
+            surfaceRetryCount = 0;
+            mainHandler.removeCallbacks(surfaceAttachRetry);
+            mainHandler.postDelayed(surfaceAttachRetry, 250);
         }
     }
 
@@ -561,6 +565,23 @@ public final class MainActivity extends Activity
         resumed = true;
         if (nativeHandle != 0) {
             nativeSetResumed(nativeHandle, true);
+            // Do not assume SurfaceHolder has recreated its native Surface yet.
+            // Retry after the view has completed the resume/layout transition.
+            surfaceRetryCount = 0;
+            mainHandler.removeCallbacks(surfaceAttachRetry);
+            mainHandler.post(surfaceView::postInvalidate);
+            mainHandler.postDelayed(surfaceAttachRetry, 100);
+            attachSurface();
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && resumed && nativeHandle != 0) {
+            surfaceRetryCount = 0;
+            mainHandler.removeCallbacks(surfaceAttachRetry);
+            mainHandler.postDelayed(surfaceAttachRetry, 100);
             attachSurface();
         }
     }
