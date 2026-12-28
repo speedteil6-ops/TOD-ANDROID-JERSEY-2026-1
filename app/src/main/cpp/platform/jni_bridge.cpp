@@ -9,6 +9,7 @@
 #include <cctype>
 #include <cstdint>
 #include <exception>
+#include <fstream>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -642,4 +643,71 @@ Java_dev_todjersey_android_MainActivity_nativeDestroy(
         renderers.erase(found);
     }
     if (renderer) renderer->shutdown();
+}
+
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_dev_todjersey_android_MainActivity_nativeExtractNazEntry(
+    JNIEnv* env, jclass, jstring directory, jstring entryPath, jstring outputPath) {
+    if (!directory || !entryPath || !outputPath) {
+        return env->NewStringUTF("Missing extraction argument");
+    }
+    const std::string root = getJavaString(env, directory);
+    const std::string relative = getJavaString(env, entryPath);
+    const std::string destination = getJavaString(env, outputPath);
+    if (root.empty() || relative.empty() || destination.empty()
+        || relative.find("..") != std::string::npos
+        || relative.find('\\\\') != std::string::npos) {
+        return env->NewStringUTF("Invalid extraction path");
+    }
+    std::string lower = relative;
+    std::transform(lower.begin(), lower.end(), lower.begin(),
+        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (lower.size() < 4 || lower.compare(lower.size() - 4, 4, ".bik") != 0) {
+        return env->NewStringUTF("Only BIK entries can be extracted");
+    }
+    try {
+        tod::assets::GameData data(root);
+        auto archive = data.loadNaz("blocks.naz");
+        if (!archive.value) {
+            return env->NewStringUTF(archive.issue.message
+                ? archive.issue.message : "Could not open blocks.naz");
+        }
+        tod::assets::ArchiveIssue issue{};
+        auto source = archive.value->openEntry(relative, issue);
+        if (!source) {
+            return env->NewStringUTF(issue.message ? issue.message : "BIK entry not found");
+        }
+        constexpr std::uint64_t kMaxMovieBytes = 512ULL * 1024ULL * 1024ULL;
+        if (source->size() < 44 || source->size() > kMaxMovieBytes) {
+            return env->NewStringUTF("BIK entry size is outside the safe extraction range");
+        }
+        std::ofstream output(destination, std::ios::binary | std::ios::trunc);
+        if (!output) return env->NewStringUTF("Cannot create extracted BIK file");
+        std::array<char, 256 * 1024> buffer{};
+        std::uint64_t offset = 0;
+        while (offset < source->size()) {
+            const auto count = static_cast<std::size_t>(
+                std::min<std::uint64_t>(source->size() - offset, buffer.size()));
+            if (!source->readAt(offset, buffer.data(), count)) {
+                output.close();
+                return env->NewStringUTF("Could not read BIK entry from NAZ");
+            }
+            output.write(buffer.data(), static_cast<std::streamsize>(count));
+            if (!output) {
+                output.close();
+                return env->NewStringUTF("Could not write extracted BIK file");
+            }
+            offset += count;
+        }
+        output.flush();
+        if (!output) return env->NewStringUTF("Could not finalize extracted BIK file");
+        std::ostringstream result;
+        result << "BIK extracted successfully: " << source->size() << " bytes";
+        return env->NewStringUTF(result.str().c_str());
+    } catch (const std::exception& error) {
+        return env->NewStringUTF(error.what());
+    } catch (...) {
+        return env->NewStringUTF("Unexpected BIK extraction failure");
+    }
 }
