@@ -163,23 +163,31 @@ public final class MainActivity extends Activity
                         LinearLayout.LayoutParams.WRAP_CONTENT));
 
         ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
+        scroll.setFillViewport(false);
         scroll.setSmoothScrollingEnabled(true);
         scroll.setVerticalScrollBarEnabled(true);
+        scroll.setScrollbarFadingEnabled(false);
         scroll.setNestedScrollingEnabled(false);
         scroll.setFocusable(true);
+        scroll.setClickable(true);
+        scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
         scroll.setDescendantFocusability(
-                android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS);
+                android.view.ViewGroup.FOCUS_BEFORE_DESCENDANTS);
 
         status = new TextView(this);
         status.setTextColor(0xffffffff);
         status.setTextSize(12);
-        status.setTextIsSelectable(true);
+        // Let the parent ScrollView own vertical swipe gestures.
+        // Selectable TextViews consume drags and prevent the diagnostics
+        // panel from scrolling on some Android builds.
+        status.setTextIsSelectable(false);
+        status.setLongClickable(false);
+        status.setClickable(false);
         status.setText(nativeLoaded
                 ? "Native library loaded. Import blocks.naz."
                 : "Native library loading failed.");
-        status.setPadding(4, 8, 4, 24);
-        status.setFocusable(true);
+        status.setPadding(4, 8, 4, 32);
+        status.setFocusable(false);
         scroll.addView(status, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT,
                 ScrollView.LayoutParams.WRAP_CONTENT));
