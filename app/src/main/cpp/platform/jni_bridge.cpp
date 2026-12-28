@@ -485,6 +485,20 @@ Java_dev_todjersey_android_MainActivity_nativeSetLoadTest(
 }
 
 extern "C" JNIEXPORT void JNICALL
+Java_dev_todjersey_android_MainActivity_nativeSetRamPreviewEnabled(
+    JNIEnv*, jclass, jlong handle, jboolean enabled) {
+    if (const auto renderer = findRenderer(handle))
+        renderer->setRamPreviewEnabled(enabled == JNI_TRUE);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_dev_todjersey_android_MainActivity_nativeSetOriginalAnimationEnabled(
+    JNIEnv*, jclass, jlong handle, jboolean enabled) {
+    if (const auto renderer = findRenderer(handle))
+        renderer->setOriginalAnimationEnabled(enabled == JNI_TRUE);
+}
+
+extern "C" JNIEXPORT void JNICALL
 Java_dev_todjersey_android_MainActivity_nativeReloadResources(
     JNIEnv*, jclass, jlong handle) {
     if (const auto renderer = findRenderer(handle)) renderer->reloadResources();

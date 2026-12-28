@@ -37,6 +37,11 @@ public:
         (void)enabled;
     }
 
+    // Enables playback of a decoded original Kapow animation clip.
+    virtual void setOriginalAnimationEnabled(bool enabled) noexcept {
+        (void)enabled;
+    }
+
     // Called only after a frame has been successfully presented.
     virtual void onFramePresented() noexcept {}
 

@@ -1122,6 +1122,23 @@ public:
         }
     }
 
+    void setOriginalAnimationEnabled(bool enabled) noexcept override {
+        if (originalAnimationEnabled_ == enabled) return;
+        originalAnimationEnabled_ = enabled;
+        if (!enabled || animationScanStarted_) return;
+
+        animationScanStarted_ = true;
+        if (animationGameData_ && animationArchive_) {
+            startAnimationScan(
+                *animationGameData_,
+                std::move(animationArchive_),
+                std::move(animationProgress_));
+        } else {
+            animationDiagnostics_ =
+                "Original animation scan unavailable: model archive was not retained";
+        }
+    }
+
     const char* graphicsError() const noexcept override {
         if (shaderError_[0] != '\0') return shaderError_;
         return graphicsError_;
@@ -1536,22 +1553,6 @@ public:
             : 1.0F;
     }
 
-    void onFramePresented() noexcept override {
-        if (animationScanStarted_) return;
-        animationScanStarted_ = true;
-        try {
-            if (animationGameData_ && animationArchive_) {
-                startAnimationScan(
-                    *animationGameData_,
-                    std::move(animationArchive_),
-                    std::move(animationProgress_));
-            }
-        } catch (...) {
-            // The first presented frame remains valid even if background
-            // animation scanning cannot be started.
-        }
-    }
-
     void render(FrameTime time) noexcept override {
         installPendingAnimation();
         glClearColor(0.035F, 0.045F, 0.065F, 1.0F);
@@ -1815,7 +1816,8 @@ private:
 
         localPoseScratch_ = bindLocal_;
         const bool originalAnimationUsable =
-            animation_.frameCount > 0 && mappedBoneCount_ >= 4
+            originalAnimationEnabled_
+            && animation_.frameCount > 0 && mappedBoneCount_ >= 4
             && !boneTracks_.empty();
         if (originalAnimationUsable) {
             const double fps = animation_.frameRate > 0.0F
@@ -2108,6 +2110,7 @@ private:
     std::size_t mappedBoneCount_ = 0;
     std::size_t proceduralBoneCount_ = 0;
     bool proceduralAnimationEnabled_ = false;
+    bool originalAnimationEnabled_ = false;
     bool bindPoseValid_ = true;
     std::string animationDiagnostics_;
     std::string diagnostics_;
@@ -2375,12 +2378,52 @@ public:
 
 std::unique_ptr<Engine> createEngine(
     const assets::GameData& data,
-    const std::function<void(const char*)>& progress) {
+    const std::function<void(const char*)>& progress,
+    bool ramPreviewEnabled) {
 
-    (void)data;
-    if (progress) progress("STARTUP_SCENE_TEST_BEGIN");
-    auto engine = std::make_unique<StartupSceneEngine>();
-    if (progress) progress("STARTUP_SCENE_TEST_CREATED");
+    if (!ramPreviewEnabled) {
+        if (progress) progress("STARTUP_SCENE_TEST_BEGIN");
+        auto engine = std::make_unique<StartupSceneEngine>();
+        if (progress) progress("STARTUP_SCENE_TEST_CREATED");
+        return engine;
+    }
+
+    if (progress) progress("RAM_PREVIEW_BEGIN");
+    assets::ModelResource model;
+    std::vector<assets::RgbaImage> textures;
+    std::unique_ptr<assets::NazArchive> animationArchive;
+    if (!loadFirstModel(data, model, textures, animationArchive, progress)) {
+        if (progress) progress("RAM_PREVIEW_LOAD_FAILED_STARTUP_FALLBACK");
+        return std::make_unique<StartupSceneEngine>();
+    }
+
+    std::vector<CpuMesh> meshes;
+    std::vector<Vec3> meshExtents;
+    Vec3 modelCenter{};
+    Vec3 modelExtent{};
+    float modelScale = 1.0F;
+    if (!prepareGeometry(
+            model, meshes, modelCenter, modelExtent, meshExtents, modelScale)) {
+        if (progress) progress("RAM_PREVIEW_GEOMETRY_FAILED_STARTUP_FALLBACK");
+        return std::make_unique<StartupSceneEngine>();
+    }
+
+    std::vector<std::string> textureNames = model.textures;
+    auto engine = std::make_unique<ModelPreviewEngine>(
+        std::move(meshes),
+        std::move(meshExtents),
+        std::move(textures),
+        std::move(textureNames),
+        std::move(model.pivots),
+        assets::AnimationResource{},
+        modelCenter,
+        modelExtent,
+        modelScale,
+        "Original animation scan not started. Press the animation button to load it.",
+        data,
+        std::move(animationArchive),
+        progress);
+    if (progress) progress("RAM_PREVIEW_ENGINE_CREATED");
     return engine;
 }
 

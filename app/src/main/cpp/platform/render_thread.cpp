@@ -163,6 +163,18 @@ void RenderThread::setLoadTestEnabled(bool enabled) noexcept {
     recordEvent(std::string("LOAD_TEST: ") + (enabled ? "ON" : "OFF"));
 }
 
+void RenderThread::setRamPreviewEnabled(bool enabled) noexcept {
+    ramPreviewEnabled_.store(enabled, std::memory_order_relaxed);
+    recordEvent(std::string("RAM_PREVIEW_REQUEST: ") + (enabled ? "ON" : "OFF"));
+    reloadResources();
+}
+
+void RenderThread::setOriginalAnimationEnabled(bool enabled) noexcept {
+    originalAnimationEnabled_.store(enabled, std::memory_order_relaxed);
+    recordEvent(std::string("ORIGINAL_ANIMATION_REQUEST: ")
+                + (enabled ? "ON" : "OFF"));
+}
+
 void RenderThread::reloadResources() noexcept {
     std::lock_guard lock(mutex_);
 
@@ -199,7 +211,7 @@ void RenderThread::run() noexcept {
     try {
         engine_ = createEngine(data_, [this](const char* stage) {
             recordEvent(std::string("ENGINE_STAGE: ") + (stage ? stage : "UNKNOWN"));
-        });
+        }, ramPreviewEnabled_.load(std::memory_order_relaxed));
         setStatus(engine_ ? "ENGINE_CREATE_OK" : "ENGINE_CREATE_EMPTY");
     } catch (const std::exception& error) {
         __android_log_print(
@@ -301,7 +313,7 @@ void RenderThread::run() noexcept {
             try {
                 auto replacement = createEngine(data_, [this](const char* stage) {
                     recordEvent(std::string("ENGINE_RELOAD_STAGE: ") + (stage ? stage : "UNKNOWN"));
-                });
+                }, ramPreviewEnabled_.load(std::memory_order_relaxed));
 
                 if (replacement) {
                     engine_ = std::move(replacement);
@@ -454,6 +466,8 @@ void RenderThread::run() noexcept {
             proceduralAnimation_.load(std::memory_order_relaxed));
         engine_->setLoadTestEnabled(
             loadTestEnabled_.load(std::memory_order_relaxed));
+        engine_->setOriginalAnimationEnabled(
+            originalAnimationEnabled_.load(std::memory_order_relaxed));
         try {
             engine_->render({delta, activeTime});
         } catch (const std::exception& error) {

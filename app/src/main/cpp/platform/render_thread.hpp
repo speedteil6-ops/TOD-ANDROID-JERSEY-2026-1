@@ -31,6 +31,8 @@ public:
     void reloadResources() noexcept;
     void setProceduralAnimation(bool enabled) noexcept;
     void setLoadTestEnabled(bool enabled) noexcept;
+    void setRamPreviewEnabled(bool enabled) noexcept;
+    void setOriginalAnimationEnabled(bool enabled) noexcept;
     void shutdown() noexcept;
 
     std::string status() const;
@@ -68,6 +70,8 @@ private:
     std::string status_ = "WAITING_FOR_SURFACE";
     std::atomic<bool> proceduralAnimation_{false};
     std::atomic<bool> loadTestEnabled_{false};
+    std::atomic<bool> ramPreviewEnabled_{false};
+    std::atomic<bool> originalAnimationEnabled_{false};
 
     std::uint64_t appliedRevision_ = 0;
     std::once_flag shutdownOnce_;

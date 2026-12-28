@@ -47,6 +47,8 @@ public final class MainActivity extends Activity
     private Button logsButton;
     private Button stopStartButton;
     private Button engineReportButton;
+    private Button ramButton;
+    private Button animationButton;
     private LinearLayout diagnosticsPanel;
 
     private long nativeHandle = 0;
@@ -55,6 +57,8 @@ public final class MainActivity extends Activity
     private boolean nativeLoaded = false;
     private boolean diagnosticsVisible = false;
     private boolean loadTestEnabled = false;
+    private boolean ramPreviewEnabled = false;
+    private boolean originalAnimationEnabled = false;
     private boolean userPaused = false;
 
     private Surface attachedSurface = null;
@@ -107,6 +111,8 @@ public final class MainActivity extends Activity
     private static native String nativeValidateModels(String directory);
     private static native String nativeGetRendererStatus(long handle);
     private static native void nativeSetLoadTest(long handle, boolean enabled);
+    private static native void nativeSetRamPreviewEnabled(long handle, boolean enabled);
+    private static native void nativeSetOriginalAnimationEnabled(long handle, boolean enabled);
 
     private static native long nativeCreate(String directory);
     private static native boolean nativeSetSurface(long handle, Surface surface);
@@ -202,10 +208,39 @@ public final class MainActivity extends Activity
         actionParams.topMargin = dp(50);
         root.addView(actionBar, actionParams);
 
+        LinearLayout gameBar = new LinearLayout(this);
+        gameBar.setOrientation(LinearLayout.HORIZONTAL);
+        gameBar.setGravity(Gravity.CENTER_VERTICAL);
+        gameBar.setPadding(6, 2, 6, 2);
+        gameBar.setBackgroundColor(0x990b1118);
+
+        ramButton = new Button(this);
+        ramButton.setText("Загрузить Рама");
+        gameBar.addView(ramButton, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+
+        animationButton = new Button(this);
+        animationButton.setText("Анимация Рама");
+        animationButton.setEnabled(false);
+        gameBar.addView(animationButton, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+
+        styleTopButton(ramButton);
+        styleTopButton(animationButton);
+
+        FrameLayout.LayoutParams gameParams = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP);
+        gameParams.topMargin = dp(102);
+        root.addView(gameBar, gameParams);
+
         loadButton.setOnClickListener(v -> toggleLoadTest());
         logsButton.setOnClickListener(v -> showLogs());
         stopStartButton.setOnClickListener(v -> toggleUserPause());
         engineReportButton.setOnClickListener(v -> exportEngineReport());
+        ramButton.setOnClickListener(v -> toggleRamPreview());
+        animationButton.setOnClickListener(v -> toggleOriginalAnimation());
 
         diagnosticsPanel = new LinearLayout(this);
         diagnosticsPanel.setOrientation(LinearLayout.VERTICAL);
@@ -239,7 +274,7 @@ public final class MainActivity extends Activity
                         FrameLayout.LayoutParams.MATCH_PARENT,
                         FrameLayout.LayoutParams.WRAP_CONTENT,
                         Gravity.TOP);
-        diagnosticsParams.topMargin = dp(112);
+        diagnosticsParams.topMargin = dp(154);
         diagnosticsPanel.setElevation(dp(8));
         root.addView(diagnosticsPanel, diagnosticsParams);
 
@@ -260,6 +295,40 @@ public final class MainActivity extends Activity
         status.append(loadTestEnabled
                 ? "\nКонтролируемая GPU-нагрузка включена."
                 : "\nКонтролируемая GPU-нагрузка выключена.");
+    }
+
+    private void toggleRamPreview() {
+        if (nativeHandle == 0 || !nativeLoaded) {
+            status.append("\nСначала импортируйте blocks.naz и дождитесь запуска движка.");
+            return;
+        }
+
+        ramPreviewEnabled = !ramPreviewEnabled;
+        originalAnimationEnabled = false;
+        nativeSetOriginalAnimationEnabled(nativeHandle, false);
+        nativeSetRamPreviewEnabled(nativeHandle, ramPreviewEnabled);
+
+        ramButton.setText(ramPreviewEnabled ? "Рам: ВКЛ" : "Загрузить Рама");
+        animationButton.setText("Анимация Рама");
+        animationButton.setEnabled(ramPreviewEnabled);
+        status.append(ramPreviewEnabled
+                ? "\nЗапрошена загрузка Ram. Стартовый экран останется доступен при ошибке загрузки."
+                : "\nЗапрошен возврат к стабильной стартовой сцене.");
+    }
+
+    private void toggleOriginalAnimation() {
+        if (!ramPreviewEnabled || nativeHandle == 0 || !nativeLoaded) {
+            status.append("\nСначала включите загрузку Рама.");
+            return;
+        }
+
+        originalAnimationEnabled = !originalAnimationEnabled;
+        nativeSetOriginalAnimationEnabled(nativeHandle, originalAnimationEnabled);
+        animationButton.setText(originalAnimationEnabled
+                ? "Анимация: ВКЛ" : "Анимация Рама");
+        status.append(originalAnimationEnabled
+                ? "\nЗапрошен поиск и запуск оригинальной анимации Рама."
+                : "\nОригинальная анимация остановлена; поза сброшена к bind pose.");
     }
 
     private void toggleUserPause() {
@@ -707,6 +776,12 @@ public final class MainActivity extends Activity
         }
 
         rendererStatus.setText("Renderer: STARTING");
+        ramPreviewEnabled = false;
+        originalAnimationEnabled = false;
+        ramButton.setText("Загрузить Рама");
+        animationButton.setText("Анимация Рама");
+        animationButton.setEnabled(false);
+
         nativeHandle = nativeCreate(directory.getAbsolutePath());
 
         if (nativeHandle == 0) {
