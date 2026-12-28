@@ -7,6 +7,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
@@ -188,6 +189,29 @@ public final class MainActivity extends Activity
                 : "Native library loading failed.");
         status.setPadding(4, 8, 4, 32);
         status.setFocusable(false);
+
+        // Handle vertical swipes directly on the report text. This avoids
+        // device-specific touch interception issues in nested Android views.
+        final float[] lastTouchY = new float[] { 0.0f };
+        status.setOnTouchListener((view, event) -> {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    lastTouchY[0] = event.getY();
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    float currentY = event.getY();
+                    float deltaY = lastTouchY[0] - currentY;
+                    scroll.scrollBy(0, Math.round(deltaY));
+                    lastTouchY[0] = currentY;
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    return true;
+                default:
+                    return true;
+            }
+        });
+
         scroll.addView(status, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT,
                 ScrollView.LayoutParams.WRAP_CONTENT));
