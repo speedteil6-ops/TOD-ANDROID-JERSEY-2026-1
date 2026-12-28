@@ -677,7 +677,9 @@ void bindMeshTexturesByAssetReference(
 bool loadFirstModel(
     const assets::GameData& data,
     assets::ModelResource& output,
-    std::vector<assets::RgbaImage>& textures) noexcept {
+    std::vector<assets::RgbaImage>& textures,
+    assets::AnimationResource& animation,
+    std::string& animationDiagnostics) noexcept {
 
     try {
         auto archive = data.loadNaz("blocks.naz");
@@ -756,6 +758,8 @@ bool loadFirstModel(
 
                 output = std::move(candidate);
 
+                const bool hasAnimation = loadSharedAnimation(
+                    data, *archive.value, output, animation, animationDiagnostics);
                 __android_log_print(
                     ANDROID_LOG_INFO, kTag,
                     "Loaded model %s: pivots=%zu meshes=%zu textures=%zu",
@@ -763,6 +767,11 @@ bool loadFirstModel(
                     output.pivots.size(),
                     output.meshes.size(),
                     output.textures.size());
+                __android_log_print(
+                    hasAnimation ? ANDROID_LOG_INFO : ANDROID_LOG_WARN,
+                    kTag, "ANIMATION: %s",
+                    hasAnimation ? animationDiagnostics.c_str()
+                                 : animationDiagnostics.c_str());
 
                 return true;
             }
