@@ -382,7 +382,10 @@ bool loadSharedAnimation(
                << "\nFrames: " << output.frameCount
                << "\nChannels: " << output.tracks.size()
                << "\nMapped bones: " << bestCoverage
-               << "/" << model.pivots.size()
+               << "/" << std::count_if(model.pivots.begin(), model.pivots.end(),
+                    [](const assets::ModelPivot& pivot) {
+                        return !pivot.name.empty();
+                    })
                << "\nChannel names: " << bestTrackNames
                << "\nMAIN files: " << mainFiles;
         diagnostics = report.str();
@@ -1374,7 +1377,11 @@ public:
                << "\nTextured meshes: " << texturedMeshes
                << "\nSKELETAL ANIMATION"
                << "\nAnimation frames: " << animation_.frameCount
-               << "\nMapped bones: " << mappedBoneCount_ << "/" << pivots_.size()
+               << "\nMapped bones: " << mappedBoneCount_ << "/"
+               << std::count_if(pivots_.begin(), pivots_.end(),
+                    [](const assets::ModelPivot& pivot) {
+                        return !pivot.name.empty();
+                    })
                << "\nSkinned meshes: " << std::count_if(
                     meshes_.begin(), meshes_.end(),
                     [](const CpuMesh& mesh) { return mesh.skinned; })
@@ -1385,15 +1392,23 @@ public:
                     ? "No compatible animation clip loaded"
                     : animationDiagnostics_);
 
-        report << "\nUnmapped model pivots:";
+        report << "\nUnmapped named pivots:";
         std::size_t unmappedCount = 0;
+        std::size_t unnamedCount = 0;
         for (std::size_t i = 0; i < pivots_.size(); ++i) {
+            if (pivots_[i].name.empty()) {
+                ++unnamedCount;
+                continue;
+            }
             if (i < boneTracks_.size() && boneTracks_[i] != nullptr) continue;
             ++unmappedCount;
-            report << "\nP" << i << ": "
-                   << (pivots_[i].name.empty() ? "<EMPTY>" : pivots_[i].name);
+            report << "\nP" << i << ": " << pivots_[i].name;
         }
         if (unmappedCount == 0) report << " none";
+        report << "\nUnnamed pivots (not animation bones): " << unnamedCount;
+        for (std::size_t i = 0; i < pivots_.size(); ++i) {
+            if (pivots_[i].name.empty()) report << " P" << i;
+        }
 
         for (std::size_t i = 0; i < pivots_.size(); ++i) {
             if (proceduralJointForName(pivots_[i].name) != ProceduralJoint::none) {
