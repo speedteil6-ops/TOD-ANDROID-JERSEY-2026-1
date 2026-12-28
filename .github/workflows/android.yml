@@ -1,5 +1,9 @@
 name: Build TOD Android APK
 
+concurrency:
+  group: tod-android-arm64-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   workflow_dispatch:
   push:
