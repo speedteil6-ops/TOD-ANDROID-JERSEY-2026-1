@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
@@ -32,6 +33,7 @@ public final class MainActivity extends Activity
 
     private static final int PICK_NAZ = 4102;
     private static final int SAVE_DIAGNOSTICS = 4103;
+    private static final int SAVE_ENGINE_REPORT = 4104;
 
     private SurfaceView surfaceView;
     private TextView status;
@@ -40,6 +42,7 @@ public final class MainActivity extends Activity
     private Button diagnosticsButton;
     private Button exportButton;
     private Button proceduralButton;
+    private Button engineReportButton;
     private LinearLayout diagnosticsPanel;
 
     private long nativeHandle = 0;
@@ -192,6 +195,15 @@ public final class MainActivity extends Activity
                         LinearLayout.LayoutParams.WRAP_CONTENT));
         proceduralButton.setOnClickListener(v -> toggleProceduralAnimation());
 
+        engineReportButton = new Button(this);
+        engineReportButton.setText("Отчёт об движке");
+        engineReportButton.setAllCaps(false);
+        diagnosticsPanel.addView(engineReportButton,
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT));
+        engineReportButton.setOnClickListener(v -> exportEngineReport());
+
         FrameLayout.LayoutParams diagnosticsParams =
                 new FrameLayout.LayoutParams(
                         FrameLayout.LayoutParams.MATCH_PARENT,
@@ -331,12 +343,92 @@ public final class MainActivity extends Activity
         });
     }
 
+    private void exportEngineReport() {
+        engineReportButton.setEnabled(false);
+        final String date = new SimpleDateFormat(
+                "yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
+        String liveRendererStatus = rendererStatus.getText().toString();
+        if (nativeHandle != 0 && nativeLoaded) {
+            try {
+                liveRendererStatus = nativeGetRendererStatus(nativeHandle);
+            } catch (Exception error) {
+                liveRendererStatus = "STATUS_READ_FAILED: " + error.getMessage();
+            }
+        }
+        final String rendererSnapshot = liveRendererStatus;
+        final StringBuilder report = new StringBuilder();
+        report.append("TOD ANDROID JERSEY — ENGINE REPORT\n")
+                .append("Date: ").append(date).append("\n\n")
+                .append("[ANDROID DEVICE]\n")
+                .append("Manufacturer: ").append(Build.MANUFACTURER).append("\n")
+                .append("Model: ").append(Build.MODEL).append("\n")
+                .append("Device: ").append(Build.DEVICE).append("\n")
+                .append("Android: ").append(Build.VERSION.RELEASE)
+                .append(" (API ").append(Build.VERSION.SDK_INT).append(")\n")
+                .append("Supported ABIs: ");
+        for (int i = 0; i < Build.SUPPORTED_ABIS.length; ++i) {
+            if (i != 0) report.append(", ");
+            report.append(Build.SUPPORTED_ABIS[i]);
+        }
+        report.append("\n\n[ENGINE STATE]\n")
+                .append("Native library loaded: ").append(nativeLoaded).append("\n")
+                .append("Native engine handle active: ").append(nativeHandle != 0).append("\n")
+                .append("Renderer: ").append(rendererSnapshot).append("\n")
+                .append("Activity resumed: ").append(resumed).append("\n")
+                .append("Surface available: ").append(surfaceAvailable).append("\n")
+                .append("Surface size: ").append(surfaceWidth).append("x")
+                .append(surfaceHeight).append("\n")
+                .append("Procedural animation toggle: ")
+                .append(proceduralAnimationEnabled ? "ON" : "OFF").append("\n")
+                .append("\n[GAME DATA]\n");
+        File directory = new File(getFilesDir(), "game-data");
+        File archive = new File(directory, "blocks.naz");
+        report.append("Game-data directory exists: ").append(directory.isDirectory()).append("\n")
+                .append("blocks.naz exists: ").append(archive.isFile()).append("\n")
+                .append("blocks.naz size: ").append(archive.isFile() ? archive.length() : 0)
+                .append(" bytes\n")
+                .append("\n[APPLICATION STATUS]\n")
+                .append(status.getText()).append("\n");
+
+        ioExecutor.execute(() -> {
+            File logFile = new File(directory, "tod-diagnostics.log");
+            report.append("\n[RECENT ENGINE LOG — LAST 48 KB]\n");
+            if (logFile.isFile()) {
+                try (java.io.RandomAccessFile input =
+                             new java.io.RandomAccessFile(logFile, "r")) {
+                    long start = Math.max(0, input.length() - 48 * 1024);
+                    input.seek(start);
+                    byte[] buffer = new byte[4096];
+                    int count;
+                    while ((count = input.read(buffer)) != -1) {
+                        report.append(new String(buffer, 0, count, "UTF-8"));
+                    }
+                } catch (Exception error) {
+                    report.append("Could not read engine log: ")
+                            .append(error.getMessage()).append("\n");
+                }
+            } else {
+                report.append("Engine log not found.\n");
+            }
+            final String completeReport = report.toString();
+            runOnUiThread(() -> {
+                pendingReport = completeReport;
+                Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("text/plain");
+                intent.putExtra(Intent.EXTRA_TITLE, "tod-engine-report.txt");
+                engineReportButton.setEnabled(true);
+                startActivityForResult(intent, SAVE_ENGINE_REPORT);
+            });
+        });
+    }
+
     @Override
     protected void onActivityResult(
             int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
 
-        if (requestCode == SAVE_DIAGNOSTICS) {
+        if (requestCode == SAVE_DIAGNOSTICS || requestCode == SAVE_ENGINE_REPORT) {
             if (resultCode == RESULT_OK && data != null
                     && data.getData() != null) {
                 Uri uri = data.getData();
@@ -351,13 +443,17 @@ public final class MainActivity extends Activity
                         output.write(report.getBytes("UTF-8"));
                         output.flush();
                         runOnUiThread(() ->
-                                status.append("\nDiagnostics exported successfully."));
+                                status.append(requestCode == SAVE_ENGINE_REPORT
+                                        ? "\nEngine report exported successfully."
+                                        : "\nDiagnostics exported successfully."));
                     } catch (Exception error) {
                         runOnUiThread(() ->
                                 status.append("\nExport failed: "
                                         + error.getMessage()));
                     }
                 });
+            } else if (requestCode == SAVE_ENGINE_REPORT) {
+                runOnUiThread(() -> engineReportButton.setEnabled(true));
             }
             return;
         }
