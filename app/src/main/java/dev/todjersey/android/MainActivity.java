@@ -102,7 +102,7 @@ public final class MainActivity extends Activity
             long handle, boolean enabled);
 
     private static native long nativeCreate(String directory);
-    private static native void nativeSetSurface(long handle, Surface surface);
+    private static native boolean nativeSetSurface(long handle, Surface surface);
     private static native void nativeResize(long handle, int width, int height);
     private static native void nativeSetResumed(long handle, boolean resumed);
     private static native void nativeDestroy(long handle);
@@ -486,7 +486,12 @@ public final class MainActivity extends Activity
 
         surfaceAvailable = true;
         if (attachedSurface != surface) {
-            nativeSetSurface(nativeHandle, surface);
+            if (!nativeSetSurface(nativeHandle, surface)) {
+                recordSurfaceEvent("Native Surface acquisition failed; retrying.");
+                mainHandler.removeCallbacks(surfaceAttachRetry);
+                mainHandler.postDelayed(surfaceAttachRetry, 250);
+                return;
+            }
             attachedSurface = surface;
             recordSurfaceEvent("Native Surface attached.");
         }
