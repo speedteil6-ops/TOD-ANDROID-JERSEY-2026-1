@@ -473,6 +473,7 @@ bool loadSharedAnimation(
 
         output = std::move(best);
         report << "\nClip: " << bestName
+               << "\nFrame rate: " << output.frameRate
                << "\nFrames: " << output.frameCount
                << "\nChannels: " << output.tracks.size()
                << "\nMapped bones: " << bestCoverage
@@ -490,6 +491,31 @@ bool loadSharedAnimation(
             if (!track.rotations.empty()) {
                 const auto& q = track.rotations.front().value;
                 report << " rot=(" << q.x << "," << q.y << "," << q.z << "," << q.w << ")";
+            }
+        }
+        report << "\nKeyframe motion samples (frame 0 / midpoint / last):";
+        for (std::size_t i = 0; i < output.tracks.size() && i < 12; ++i) {
+            const auto& track = output.tracks[i];
+            report << "\n  " << track.boneName
+                   << " posKeys=" << track.positions.size()
+                   << " rotKeys=" << track.rotations.size();
+            for (std::size_t sample = 0; sample < 3; ++sample) {
+                const std::size_t frame = sample == 0 ? 0
+                    : (sample == 1
+                        ? static_cast<std::size_t>(output.frameCount / 2U)
+                        : static_cast<std::size_t>(output.frameCount - 1U));
+                report << " | f" << frame;
+                if (!track.positions.empty()) {
+                    const auto& p = track.positions[
+                        std::min(frame, track.positions.size() - 1U)].value;
+                    report << " p=(" << p.x << "," << p.y << "," << p.z << ")";
+                }
+                if (!track.rotations.empty()) {
+                    const auto& q = track.rotations[
+                        std::min(frame, track.rotations.size() - 1U)].value;
+                    report << " q=(" << q.x << "," << q.y << "," << q.z
+                           << "," << q.w << ")";
+                }
             }
         }
         report << "\nMAIN files: " << mainFiles
