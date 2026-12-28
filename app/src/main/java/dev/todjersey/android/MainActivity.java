@@ -974,14 +974,14 @@ public final class MainActivity extends Activity
                     for (String line : catalog.split("\\r?\\n")) {
                         if (line.startsWith("NAZ FILE | ")
                                 && line.toLowerCase(Locale.US).contains(".bik")) {
-                            if (bikCount++ < 12) found.append("\\n").append(line);
+                            if (bikCount++ < 12) found.append("\n").append(line);
                         }
                     }
                     report = "Оригинальное вступление intro_vignette_pc_lores.bik "
                             + "не найдено среди отдельных файлов blocks.naz."
-                            + (bikCount > 0 ? "\\nДругие BIK-кандидаты (" + bikCount + "):"
-                                    + found : "\\nОтдельных BIK-файлов в NAZ не обнаружено.")
-                            + "\\nЭто не исключает ролик, встроенный как payload MAIN-ресурса.";
+                            + (bikCount > 0 ? "\nДругие BIK-кандидаты (" + bikCount + "):"
+                                    + found : "\nОтдельных BIK-файлов в NAZ не обнаружено.")
+                            + "\nЭто не исключает ролик, встроенный как payload MAIN-ресурса.";
                     final String message = report;
                     runOnUiThread(() -> {
                         movieSearchButton.setEnabled(true);
@@ -1031,8 +1031,8 @@ public final class MainActivity extends Activity
                 if (result == null || !result.startsWith("BIK extracted successfully:")) {
                     throw new Exception(result == null ? "Native extractor returned no result" : result);
                 }
-                message = result + "\\nSaved as game-data/cutscene/intro_vignette_pc_lores.bik"
-                        + "\\nThe next renderer start can attempt playback; device playback is not yet verified.";
+                message = result + "\nSaved as game-data/cutscene/intro_vignette_pc_lores.bik"
+                        + "\nThe next renderer start can attempt playback; device playback is not yet verified.";
             } catch (Exception error) {
                 message = "Извлечение BIK не выполнено: " + error.getMessage();
             }
