@@ -181,6 +181,183 @@ std::string textureKey(std::string value) {
     return value;
 }
 
+std::string lowerText(std::string value) {
+    std::transform(value.begin(), value.end(), value.begin(),
+        [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    return value;
+}
+
+class ByteSourceSlice final : public assets::ByteSource {
+public:
+    ByteSourceSlice(const assets::ByteSource& source, std::uint64_t base) noexcept
+        : source_(source), base_(base),
+          size_(base <= source.size() ? source.size() - base : 0) {}
+
+    std::uint64_t size() const noexcept override { return size_; }
+
+    bool readAt(std::uint64_t offset, void* destination,
+                std::size_t count) const noexcept override {
+        if (offset > size_ || count > size_ - offset
+            || (count != 0 && destination == nullptr)) {
+            return false;
+        }
+        return count == 0 || source_.readAt(base_ + offset, destination, count);
+    }
+
+private:
+    const assets::ByteSource& source_;
+    std::uint64_t base_ = 0;
+    std::uint64_t size_ = 0;
+};
+
+std::size_t animationBoneCoverage(
+    const assets::ModelResource& model,
+    const assets::AnimationResource& animation) {
+
+    std::size_t matched = 0;
+    for (const auto& pivot : model.pivots) {
+        if (pivot.name.empty()) continue;
+        const std::string wanted = lowerText(pivot.name);
+        for (const auto& track : animation.tracks) {
+            if (lowerText(track.boneName) == wanted) {
+                ++matched;
+                break;
+            }
+        }
+    }
+    return matched;
+}
+
+bool loadSharedAnimation(
+    const assets::GameData& data,
+    const assets::NazArchive& archive,
+    const assets::ModelResource& model,
+    assets::AnimationResource& output,
+    std::string& diagnostics) noexcept {
+
+    diagnostics.clear();
+    try {
+        const assets::NazEntry* sharedEntry = nullptr;
+        for (const auto& entry : archive.entries()) {
+            const auto slash = entry.path.find_last_of("/\\");
+            const auto base = slash == std::string::npos
+                ? entry.path : entry.path.substr(slash + 1);
+            if (lowerText(base) == "overdose.main") {
+                sharedEntry = &entry;
+                break;
+            }
+        }
+
+        if (!sharedEntry) {
+            diagnostics = "Shared animation block overdose.main is absent";
+            return false;
+        }
+
+        auto main = data.loadMain(archive, sharedEntry->path);
+        if (!main.value) {
+            diagnostics = "Could not decode shared overdose.main";
+            return false;
+        }
+
+        assets::ArchiveIssue indexIssue{};
+        auto descriptors = main.value->indexPcDescriptors(indexIssue);
+        if (!descriptors) {
+            diagnostics = "Could not index animation descriptors in overdose.main";
+            return false;
+        }
+
+        std::vector<const assets::MainAssetInfo*> preferred;
+        std::vector<const assets::MainAssetInfo*> fallback;
+        for (const auto& asset : *descriptors) {
+            if (asset.type != assets::MainAssetType::animation) continue;
+            const auto name = lowerText(asset.name);
+            if (name.size() < 10
+                || name.compare(name.size() - 10, 10, ".animation") != 0) {
+                continue;
+            }
+
+            if (fallback.size() < 16) fallback.push_back(&asset);
+            if (name.find("idle") != std::string::npos
+                || name.find("stand") != std::string::npos
+                || name.find("wait") != std::string::npos
+                || name.find("rest") != std::string::npos) {
+                preferred.push_back(&asset);
+            }
+        }
+
+        if (fallback.empty()) {
+            diagnostics = "No animation assets found in overdose.main";
+            return false;
+        }
+
+        auto info = main.value->openInfo();
+        if (!info) {
+            diagnostics = "Could not open overdose.main INFO region";
+            return false;
+        }
+
+        std::vector<const assets::MainAssetInfo*> candidates;
+        candidates.reserve(preferred.size() + fallback.size());
+        for (const auto* asset : preferred) candidates.push_back(asset);
+        for (const auto* asset : fallback) {
+            if (std::find(candidates.begin(), candidates.end(), asset) == candidates.end()) {
+                candidates.push_back(asset);
+            }
+        }
+
+        assets::AnimationReader reader;
+        assets::AnimationResource best;
+        std::string bestName;
+        std::size_t bestCoverage = 0;
+        bool bestWasPreferred = false;
+        std::size_t attempted = 0;
+
+        for (const auto* asset : candidates) {
+            if (!asset || asset->infoOffset >= info->size()) continue;
+            ByteSourceSlice slice(*info, asset->infoOffset);
+            assets::AnimationResource candidate;
+            assets::ArchiveIssue issue{};
+            ++attempted;
+            if (!reader.read(slice, asset->name, candidate, issue)) continue;
+
+            const std::size_t coverage = animationBoneCoverage(model, candidate);
+            const auto name = lowerText(asset->name);
+            const bool isPreferred =
+                name.find("idle") != std::string::npos
+                || name.find("stand") != std::string::npos
+                || name.find("wait") != std::string::npos
+                || name.find("rest") != std::string::npos;
+
+            if (coverage > bestCoverage
+                || (coverage == bestCoverage && isPreferred && !bestWasPreferred)) {
+                bestCoverage = coverage;
+                bestWasPreferred = isPreferred;
+                bestName = asset->name;
+                best = std::move(candidate);
+            }
+
+            if (isPreferred && coverage >= 12) break;
+            if (bestCoverage >= 20 && !preferred.empty()) break;
+        }
+
+        if (best.frameCount == 0 || bestCoverage < 4) {
+            diagnostics = "No compatible humanoid animation clip found (tried "
+                + std::to_string(attempted) + " candidates)";
+            return false;
+        }
+
+        output = std::move(best);
+        diagnostics = "Clip: " + bestName
+            + "\nFrames: " + std::to_string(output.frameCount)
+            + "\nChannels: " + std::to_string(output.tracks.size())
+            + "\nMapped bones: " + std::to_string(bestCoverage);
+        return true;
+    } catch (...) {
+        diagnostics = "Unexpected error while loading shared animation";
+        return false;
+    }
+}
+
 bool buildWorldTransforms(
     const std::vector<assets::ModelPivot>& pivots,
     const std::vector<Transform>& local,
