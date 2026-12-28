@@ -267,6 +267,7 @@ public final class MainActivity extends Activity
     }
 
     private void exportDiagnostics() {
+        exportButton.setEnabled(false);
         String date = new SimpleDateFormat(
                 "yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
 
@@ -278,39 +279,56 @@ public final class MainActivity extends Activity
                 liveRendererStatus = "STATUS_READ_FAILED: " + error.getMessage();
             }
         }
-        pendingReport =
-                "TOD ANDROID JERSEY DIAGNOSTICS\n"
-                + "Date: " + date + "\n"
-                + "Native library loaded: " + nativeLoaded + "\n"
-                + "Renderer status: Renderer: " + liveRendererStatus
-                + "\nProcedural animation enabled: " + proceduralAnimationEnabled
-                + "\n\nAPPLICATION STATUS:\n"
-                + status.getText() + "\n\n";
+        StringBuilder report = new StringBuilder();
+        report.append("TOD ANDROID JERSEY DIAGNOSTICS\\n")
+                .append("Date: ").append(date).append("\\n")
+                .append("Native library loaded: ").append(nativeLoaded).append("\\n")
+                .append("Renderer status: Renderer: ").append(liveRendererStatus)
+                .append("\\nProcedural animation enabled: ")
+                .append(proceduralAnimationEnabled)
+                .append("\\n\\nAPPLICATION STATUS:\\n")
+                .append(status.getText()).append("\\n\\n");
 
-        // Snapshot the log before Android's document picker pauses the Activity.
-        File logFile = new File(
-                new File(getFilesDir(), "game-data"), "tod-diagnostics.log");
-        pendingReport += "NATIVE DIAGNOSTICS LOG (snapshot before export):\n";
+        File directory = new File(getFilesDir(), "game-data");
+        File logFile = new File(directory, "tod-diagnostics.log");
+        report.append("NATIVE DIAGNOSTICS LOG (snapshot before export):\\n");
         if (logFile.isFile()) {
             try (FileInputStream input = new FileInputStream(logFile)) {
                 byte[] buffer = new byte[8192];
                 int count;
                 while ((count = input.read(buffer)) != -1) {
-                    pendingReport += new String(buffer, 0, count, "UTF-8");
+                    report.append(new String(buffer, 0, count, "UTF-8"));
                 }
             } catch (Exception error) {
-                pendingReport += "Could not read native log: "
-                        + error.getMessage() + "\n";
+                report.append("Could not read native log: ")
+                        .append(error.getMessage()).append("\\n");
             }
         } else {
-            pendingReport += "Native log not found.\n";
+            report.append("Native log not found.\\n");
         }
 
-        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("text/plain");
-        intent.putExtra(Intent.EXTRA_TITLE, "tod-diagnostics.txt");
-        startActivityForResult(intent, SAVE_DIAGNOSTICS);
+        final String baseReport = report.toString();
+        ioExecutor.execute(() -> {
+            String catalog;
+            try {
+                catalog = nativeLoaded
+                        ? nativeValidateNaz(directory.getAbsolutePath())
+                        : "NAZ CATALOG UNAVAILABLE: native library not loaded";
+            } catch (Exception error) {
+                catalog = "NAZ CATALOG FAILED: " + error.getMessage();
+            }
+            final String completeReport = baseReport
+                    + "\\n\\nNAZ RESOURCE CATALOG:\\n" + catalog + "\\n";
+            runOnUiThread(() -> {
+                pendingReport = completeReport;
+                Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("text/plain");
+                intent.putExtra(Intent.EXTRA_TITLE, "tod-diagnostics.txt");
+                exportButton.setEnabled(true);
+                startActivityForResult(intent, SAVE_DIAGNOSTICS);
+            });
+        });
     }
 
     @Override
