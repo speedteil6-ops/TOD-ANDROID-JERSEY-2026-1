@@ -27,6 +27,10 @@ public:
         return nullptr;
     }
 
+    virtual void setProceduralAnimation(bool enabled) noexcept {
+        (void)enabled;
+    }
+
     virtual void resize(int width, int height) noexcept = 0;
     virtual void render(FrameTime time) noexcept = 0;
     virtual void abandonGraphics() noexcept = 0;
