@@ -499,7 +499,7 @@ public final class MainActivity extends Activity
 
     private void recordSurfaceEvent(String message) {
         if (status != null) {
-            status.append("\\n" + message);
+            status.append("\n" + message);
         }
     }
 
