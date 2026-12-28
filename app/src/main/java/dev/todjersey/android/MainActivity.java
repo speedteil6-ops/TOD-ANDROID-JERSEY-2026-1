@@ -573,7 +573,13 @@ public final class MainActivity extends Activity
         recordSurfaceEvent("Surface changed: " + width + "x" + height
                 + ", valid=" + surfaceAvailable + ".");
         if (nativeHandle != 0) {
-            attachSurface();
+            // Defer JNI/EGL work until after Android completes this callback.
+            mainHandler.removeCallbacks(surfaceAttachRetry);
+            surfaceRetryCount = 0;
+            mainHandler.post(() -> {
+                if (resumed && nativeHandle != 0) attachSurface();
+            });
+            mainHandler.postDelayed(surfaceAttachRetry, 100);
         }
     }
 
