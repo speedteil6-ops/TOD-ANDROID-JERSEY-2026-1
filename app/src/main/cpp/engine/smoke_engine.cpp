@@ -282,7 +282,8 @@ bool loadSharedAnimation(
     const assets::NazArchive& archive,
     const assets::ModelResource& model,
     assets::AnimationResource& output,
-    std::string& diagnostics) noexcept {
+    std::string& diagnostics,
+    const std::function<void(const char*)>& progress) noexcept {
 
     diagnostics.clear();
     output = {};
@@ -303,6 +304,7 @@ bool loadSharedAnimation(
         // AnimationAsset records live in the MAIN info buffer itself.
         // Their keyframe block is addressed by the record's +0x5C self-relative
         // pointer; it is not a standalone payload in the MAIN data table.
+        std::size_t scannedMains = 0;
         for (const auto& entry : archive.entries()) {
             const std::string path = lowerText(entry.path);
             if (path.size() < 5
@@ -310,6 +312,10 @@ bool loadSharedAnimation(
                 continue;
             }
             ++mainFiles;
+            ++scannedMains;
+            if (progress && (scannedMains == 1 || scannedMains % 16 == 0)) {
+                progress("ANIMATION_SCAN_MAIN");
+            }
             auto main = data.loadMain(archive, entry.path);
             if (!main.value) continue;
             assets::ArchiveIssue indexIssue{};
@@ -744,10 +750,13 @@ bool loadFirstModel(
     assets::ModelResource& output,
     std::vector<assets::RgbaImage>& textures,
     assets::AnimationResource& animation,
-    std::string& animationDiagnostics) noexcept {
+    std::string& animationDiagnostics,
+    const std::function<void(const char*)>& progress) noexcept {
 
     try {
+        if (progress) progress("NAZ_OPEN_BEGIN");
         auto archive = data.loadNaz("blocks.naz");
+        if (progress) progress(archive.value ? "NAZ_OPEN_OK" : "NAZ_OPEN_FAILED");
 
         if (!archive.value) {
             __android_log_print(
@@ -756,6 +765,8 @@ bool loadFirstModel(
         }
 
         assets::ModelReader reader;
+        std::size_t scannedMains = 0;
+        if (progress) progress("MODEL_SCAN_BEGIN");
 
         for (const auto& entry : archive.value->entries()) {
             std::string path = entry.path;
@@ -771,6 +782,10 @@ bool loadFirstModel(
                 continue;
             }
 
+            ++scannedMains;
+            if (progress && (scannedMains == 1 || scannedMains % 16 == 0)) {
+                progress("MODEL_SCAN_MAIN");
+            }
             auto main = data.loadMain(*archive.value, entry.path);
             if (!main.value) continue;
 
@@ -798,6 +813,7 @@ bool loadFirstModel(
                     continue;
                 }
 
+                if (progress) progress("RAM_MODEL_DECODE_BEGIN");
                 assets::ModelResource candidate;
 
                 if (!reader.read(
@@ -816,15 +832,21 @@ bool loadFirstModel(
 
                 if (!hasVertices) continue;
 
+                if (progress) progress("RAM_MODEL_DECODE_OK");
+                if (progress) progress("RAM_TEXTURE_DECODE_BEGIN");
                 loadModelTextures(
                     *main.value, *descriptors, candidate, textures);
+                if (progress) progress("RAM_TEXTURE_DECODE_OK");
 
                 bindMeshTexturesByAssetReference(candidate, *descriptors);
 
                 output = std::move(candidate);
 
+                if (progress) progress("ANIMATION_SCAN_BEGIN");
                 const bool hasAnimation = loadSharedAnimation(
-                    data, *archive.value, output, animation, animationDiagnostics);
+                    data, *archive.value, output, animation, animationDiagnostics,
+                    progress);
+                if (progress) progress(hasAnimation ? "ANIMATION_SCAN_OK" : "ANIMATION_SCAN_NO_MATCH");
                 __android_log_print(
                     ANDROID_LOG_INFO, kTag,
                     "Loaded model %s: pivots=%zu meshes=%zu textures=%zu",
@@ -845,9 +867,14 @@ bool loadFirstModel(
         __android_log_print(
             ANDROID_LOG_ERROR, kTag, "Ram model not found");
 
+    } catch (const std::exception& error) {
+        __android_log_print(
+            ANDROID_LOG_ERROR, kTag, "Model loading exception: %s", error.what());
+        if (progress) progress("MODEL_LOADING_STD_EXCEPTION");
     } catch (...) {
         __android_log_print(
-            ANDROID_LOG_ERROR, kTag, "Model loading exception");
+            ANDROID_LOG_ERROR, kTag, "Model loading exception: unknown");
+        if (progress) progress("MODEL_LOADING_UNKNOWN_EXCEPTION");
     }
 
     return false;
@@ -1973,7 +2000,8 @@ public:
 } // namespace
 
 std::unique_ptr<Engine> createEngine(
-    const assets::GameData& data) {
+    const assets::GameData& data,
+    const std::function<void(const char*)>& progress) {
 
     try {
         assets::ModelResource model;
@@ -1981,11 +2009,14 @@ std::unique_ptr<Engine> createEngine(
         std::vector<assets::RgbaImage> textures;
         std::string animationDiagnostics;
 
+        if (progress) progress("MODEL_LOADING_BEGIN");
         if (!loadFirstModel(
-                data, model, textures, animation, animationDiagnostics)) {
+                data, model, textures, animation, animationDiagnostics, progress)) {
+            if (progress) progress("MODEL_LOADING_FAILED_FALLBACK");
             return std::make_unique<FallbackEngine>();
         }
 
+        if (progress) progress("GEOMETRY_PREPARE_BEGIN");
         std::vector<CpuMesh> geometry;
         std::vector<Vec3> meshExtents;
         Vec3 modelCenter{};
@@ -2001,6 +2032,7 @@ std::unique_ptr<Engine> createEngine(
             return std::make_unique<FallbackEngine>();
         }
 
+        if (progress) progress("GEOMETRY_PREPARE_OK");
         __android_log_print(
             ANDROID_LOG_INFO, kTag,
             "Prepared geometry: %zu meshes; model textures: %zu; animation frames: %u",
@@ -2018,10 +2050,17 @@ std::unique_ptr<Engine> createEngine(
             modelScale,
             std::move(animationDiagnostics));
 
+    } catch (const std::exception& error) {
+        __android_log_print(
+            ANDROID_LOG_ERROR, kTag,
+            "Engine creation failed: %s", error.what());
+        if (progress) progress("ENGINE_CREATE_STD_EXCEPTION_FALLBACK");
+        return std::make_unique<FallbackEngine>();
     } catch (...) {
         __android_log_print(
             ANDROID_LOG_ERROR, kTag,
-            "Engine creation failed");
+            "Engine creation failed: unknown");
+        if (progress) progress("ENGINE_CREATE_UNKNOWN_EXCEPTION_FALLBACK");
         return std::make_unique<FallbackEngine>();
     }
 }
