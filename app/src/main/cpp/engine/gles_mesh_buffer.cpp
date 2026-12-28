@@ -18,7 +18,7 @@ void clearPendingGlErrors() noexcept {
 GLenum consumeGlErrors() noexcept {
     GLenum firstError = GL_NO_ERROR;
     for (unsigned int i = 0; i < 16; ++i) {
-        const GLenum error = consumeGlErrors();
+        const GLenum error = glGetError();
         if (error == GL_NO_ERROR) break;
         if (firstError == GL_NO_ERROR) firstError = error;
     }
