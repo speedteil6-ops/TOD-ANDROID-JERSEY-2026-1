@@ -1072,7 +1072,7 @@ public:
         return diagnostics_.empty() ? nullptr : diagnostics_.c_str();
     }
 
-    bool createGraphics() noexcept override {
+    bool createGraphics() override {
         graphicsError_ = "GRAPHICS_CREATE_FAILED";
         shaderError_[0] = '\0';
 
@@ -1954,7 +1954,7 @@ private:
 
 class FallbackEngine final : public Engine {
 public:
-    bool createGraphics() noexcept override {
+    bool createGraphics() override {
         return true;
     }
 
