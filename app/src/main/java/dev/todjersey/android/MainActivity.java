@@ -947,12 +947,15 @@ public final class MainActivity extends Activity
             return;
         }
         movieSearchButton.setEnabled(false);
-        status.setText("Поиск оригинального вступления внутри blocks.naz...");
+        status.setText("Поиск оригинального вступления и Bink payload внутри blocks.naz...");
         ioExecutor.execute(() -> {
-            String report;
             try {
                 File directory = new File(getFilesDir(), "game-data");
                 String catalog = nativeValidateNaz(directory.getAbsolutePath());
+                if (catalog == null || catalog.trim().isEmpty()) {
+                    throw new Exception("Native resource scan returned an empty report");
+                }
+
                 ArrayList<String> candidates = new ArrayList<>();
                 ArrayList<String> labels = new ArrayList<>();
                 for (String line : catalog.split("\\r?\\n")) {
@@ -968,39 +971,62 @@ public final class MainActivity extends Activity
                         labels.add(path + item.substring(sizeAt));
                     }
                 }
-                if (candidates.isEmpty()) {
-                    int bikCount = 0;
-                    StringBuilder found = new StringBuilder();
-                    for (String line : catalog.split("\\r?\\n")) {
-                        if (line.startsWith("NAZ FILE | ")
-                                && line.toLowerCase(Locale.US).contains(".bik")) {
-                            if (bikCount++ < 12) found.append("\n").append(line);
-                        }
+
+                int scanStart = catalog.indexOf("BINK PAYLOAD SIGNATURE SCAN (");
+                String scanReport;
+                if (scanStart >= 0) {
+                    scanReport = catalog.substring(scanStart);
+                    if (scanReport.length() > 18000) {
+                        scanReport = scanReport.substring(0, 18000)
+                                + "\\n[REPORT TRUNCATED AT 18000 CHARACTERS]";
                     }
-                    report = "Оригинальное вступление intro_vignette_pc_lores.bik "
-                            + "не найдено среди отдельных файлов blocks.naz."
-                            + (bikCount > 0 ? "\nДругие BIK-кандидаты (" + bikCount + "):"
-                                    + found : "\nОтдельных BIK-файлов в NAZ не обнаружено.")
-                            + "\nЭто не исключает ролик, встроенный как payload MAIN-ресурса.";
-                    final String message = report;
-                    runOnUiThread(() -> {
-                        movieSearchButton.setEnabled(true);
-                        status.setText(message);
-                        showDiagnosticsOnError();
-                    });
-                    return;
+                } else {
+                    scanReport = "BINK PAYLOAD SIGNATURE SCAN SECTION MISSING.\\n"
+                            + "The installed native library did not return the expected "
+                            + "scanner section.\\n"
+                            + "Native report header:\\n"
+                            + catalog.substring(0, Math.min(catalog.length(), 3000));
                 }
+
+                File scanReportFile = new File(directory, "tod-bink-payload-scan.txt");
+                try (FileOutputStream output = new FileOutputStream(scanReportFile, false)) {
+                    output.write(scanReport.getBytes("UTF-8"));
+                    output.getFD().sync();
+                } catch (Exception saveError) {
+                    scanReport += "\\n[REPORT SAVE FAILED: " + saveError.getMessage() + "]";
+                }
+
+                final String finalScanReport = scanReport;
+                final boolean introFound = !candidates.isEmpty();
                 final String[] paths = candidates.toArray(new String[0]);
                 final String[] names = labels.toArray(new String[0]);
                 runOnUiThread(() -> {
                     movieSearchButton.setEnabled(true);
-                    new AlertDialog.Builder(this)
-                            .setTitle("Найдено оригинальное вступление")
-                            .setItems(names, (dialog, which) -> extractIntroBik(paths[which]))
-                            .setNegativeButton("Отмена", null)
-                            .show();
-                    status.setText("Найдено совпадений: " + paths.length
-                            + ". Выбери оригинальный файл для извлечения.");
+                    status.setText(introFound
+                            ? "Найден отдельный файл вступления. Результат сканирования Bink сохранён."
+                            : "Отдельный BIK-файл не найден. Ниже — фактический результат сканирования MAIN payload.");
+                    TextView text = new TextView(this);
+                    text.setText(finalScanReport);
+                    text.setTextIsSelectable(true);
+                    text.setTextSize(12);
+                    text.setPadding(dp(12), dp(8), dp(12), dp(8));
+                    ScrollView scroll = new ScrollView(this);
+                    scroll.addView(text);
+                    AlertDialog.Builder dialog = new AlertDialog.Builder(this)
+                            .setTitle("Bink scan — blocks.naz")
+                            .setView(scroll)
+                            .setPositiveButton("Закрыть", null);
+                    if (introFound) {
+                        dialog.setNeutralButton("Извлечь вступление", (d, which) -> {
+                            new AlertDialog.Builder(this)
+                                    .setTitle("Найдено оригинальное вступление")
+                                    .setItems(names, (choiceDialog, selected) ->
+                                            extractIntroBik(paths[selected]))
+                                    .setNegativeButton("Отмена", null)
+                                    .show();
+                        });
+                    }
+                    dialog.show();
                     showDiagnosticsOnError();
                 });
             } catch (Exception error) {
