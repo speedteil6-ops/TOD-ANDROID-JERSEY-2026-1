@@ -1125,6 +1125,10 @@ public:
     void setOriginalAnimationEnabled(bool enabled) noexcept override {
         if (originalAnimationEnabled_ == enabled) return;
         originalAnimationEnabled_ = enabled;
+        // Every enable starts the selected original clip at frame zero.
+        // The render clock is global to the engine, so it must not be used
+        // directly as the animation's playback timeline.
+        animationPlaybackClockStarted_ = false;
         if (!enabled || animationScanStarted_) return;
 
         animationScanStarted_ = true;
@@ -1822,8 +1826,14 @@ private:
         if (originalAnimationUsable) {
             const double fps = animation_.frameRate > 0.0F
                 ? static_cast<double>(animation_.frameRate) : 30.0;
+            if (!animationPlaybackClockStarted_) {
+                animationPlaybackStartSeconds_ = std::max(0.0, elapsedSeconds);
+                animationPlaybackClockStarted_ = true;
+            }
+            const double playbackSeconds = std::max(
+                0.0, elapsedSeconds - animationPlaybackStartSeconds_);
             const double framePosition = std::fmod(
-                std::max(0.0, elapsedSeconds) * fps,
+                playbackSeconds * fps,
                 static_cast<double>(animation_.frameCount));
             const auto frame0 = static_cast<std::size_t>(
                 std::floor(framePosition));
@@ -2111,6 +2121,8 @@ private:
     std::size_t proceduralBoneCount_ = 0;
     bool proceduralAnimationEnabled_ = false;
     bool originalAnimationEnabled_ = false;
+    bool animationPlaybackClockStarted_ = false;
+    double animationPlaybackStartSeconds_ = 0.0;
     bool bindPoseValid_ = true;
     std::string animationDiagnostics_;
     std::string diagnostics_;
