@@ -1080,7 +1080,10 @@ public:
           modelCenter_(modelCenter),
           modelExtent_(modelExtent),
           modelScale_(modelScale),
-          animationDiagnostics_(std::move(animationDiagnostics)) {
+          animationDiagnostics_(std::move(animationDiagnostics)),
+          animationGameData_(&data),
+          animationArchive_(std::move(animationArchive)),
+          animationProgress_(std::move(progress)) {
         for (const auto& pivot : pivots_) {
             if (proceduralJointForName(pivot.name) != ProceduralJoint::none)
                 ++proceduralBoneCount_;
@@ -1089,7 +1092,6 @@ public:
             bindPoseValid_ = false;
         }
         rebuildBoneTracks();
-        startAnimationScan(data, std::move(animationArchive), std::move(progress));
     }
 
     ~ModelPreviewEngine() override {
@@ -1532,6 +1534,22 @@ public:
             ? static_cast<float>(width) /
               static_cast<float>(height)
             : 1.0F;
+    }
+
+    void onFramePresented() noexcept override {
+        if (animationScanStarted_) return;
+        animationScanStarted_ = true;
+        try {
+            if (animationGameData_ && animationArchive_) {
+                startAnimationScan(
+                    *animationGameData_,
+                    std::move(animationArchive_),
+                    std::move(animationProgress_));
+            }
+        } catch (...) {
+            // The first presented frame remains valid even if background
+            // animation scanning cannot be started.
+        }
     }
 
     void render(FrameTime time) noexcept override {
@@ -2093,6 +2111,10 @@ private:
     bool bindPoseValid_ = true;
     std::string animationDiagnostics_;
     std::string diagnostics_;
+    const assets::GameData* animationGameData_ = nullptr;
+    std::unique_ptr<assets::NazArchive> animationArchive_;
+    std::function<void(const char*)> animationProgress_;
+    bool animationScanStarted_ = false;
     std::atomic<bool> stopAnimationScan_{false};
     std::mutex animationResultMutex_;
     std::thread animationWorker_;
