@@ -198,10 +198,14 @@ public final class MainActivity extends Activity
         engineReportButton = new Button(this);
         engineReportButton.setText("Отчёт об движке");
         engineReportButton.setAllCaps(false);
-        diagnosticsPanel.addView(engineReportButton,
-                new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT));
+        FrameLayout.LayoutParams engineReportParams =
+                new FrameLayout.LayoutParams(
+                        getResources().getDisplayMetrics().widthPixels / 3,
+                        FrameLayout.LayoutParams.WRAP_CONTENT,
+                        Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        engineReportParams.topMargin = dp(58);
+        engineReportButton.setElevation(dp(9));
+        root.addView(engineReportButton, engineReportParams);
         engineReportButton.setOnClickListener(v -> exportEngineReport());
 
         FrameLayout.LayoutParams diagnosticsParams =
@@ -209,7 +213,7 @@ public final class MainActivity extends Activity
                         FrameLayout.LayoutParams.MATCH_PARENT,
                         FrameLayout.LayoutParams.WRAP_CONTENT,
                         Gravity.TOP);
-        diagnosticsParams.topMargin = dp(58);
+        diagnosticsParams.topMargin = dp(112);
         diagnosticsPanel.setElevation(dp(8));
         root.addView(diagnosticsPanel, diagnosticsParams);
 
