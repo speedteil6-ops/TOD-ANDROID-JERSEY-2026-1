@@ -448,20 +448,51 @@ public final class MainActivity extends Activity
             if (resultCode == RESULT_OK && data != null
                     && data.getData() != null) {
                 Uri uri = data.getData();
-                String report = pendingReport;
+                final String report = pendingReport;
+                final int reportRequestCode = requestCode;
 
                 ioExecutor.execute(() -> {
-                    try (OutputStream output =
-                                 getContentResolver().openOutputStream(uri)) {
-                        if (output == null) {
-                            throw new Exception("Cannot open output file");
+                    try {
+                        byte[] reportBytes = report.getBytes("UTF-8");
+                        if (reportBytes.length == 0) {
+                            throw new Exception("Report content is empty; nothing was written");
                         }
-                        output.write(report.getBytes("UTF-8"));
-                        output.flush();
-                        runOnUiThread(() ->
-                                status.append(requestCode == SAVE_ENGINE_REPORT
-                                        ? "\nEngine report exported successfully."
-                                        : "\nDiagnostics exported successfully."));
+
+                        // Explicit truncate-and-write mode avoids provider-specific
+                        // ambiguity in the default "w" mode of ACTION_CREATE_DOCUMENT.
+                        try (OutputStream output =
+                                     getContentResolver().openOutputStream(uri, "wt")) {
+                            if (output == null) {
+                                throw new Exception("Cannot open output file");
+                            }
+                            output.write(reportBytes);
+                            output.flush();
+                        } // Close before reporting success to the UI.
+
+                        long providerSize = -1;
+                        try (android.database.Cursor cursor =
+                                     getContentResolver().query(
+                                             uri,
+                                             new String[]{android.provider.OpenableColumns.SIZE},
+                                             null, null, null)) {
+                            if (cursor != null && cursor.moveToFirst()) {
+                                int sizeColumn = cursor.getColumnIndex(
+                                        android.provider.OpenableColumns.SIZE);
+                                if (sizeColumn >= 0 && !cursor.isNull(sizeColumn)) {
+                                    providerSize = cursor.getLong(sizeColumn);
+                                }
+                            }
+                        } catch (Exception ignored) {
+                            // Some document providers do not expose a size column.
+                        }
+
+                        final long savedSize = providerSize;
+                        runOnUiThread(() -> status.append(
+                                (reportRequestCode == SAVE_ENGINE_REPORT
+                                        ? "\nEngine report saved: "
+                                        : "\nDiagnostics saved: ")
+                                + reportBytes.length + " bytes written; provider size="
+                                + (savedSize >= 0 ? savedSize : "unavailable") + "."));
                     } catch (Exception error) {
                         runOnUiThread(() ->
                                 status.append("\nExport failed: "
