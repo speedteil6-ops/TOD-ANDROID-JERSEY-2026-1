@@ -456,6 +456,7 @@ bool prepareGeometry(
     std::vector<CpuMesh>& output,
     Vec3& modelCenter,
     Vec3& modelExtent,
+    std::vector<Vec3>& meshExtents,
     float& modelScale) {
 
     if (model.pivots.empty() || model.meshes.empty()) return false;
@@ -484,6 +485,7 @@ bool prepareGeometry(
     };
 
     output.clear();
+    meshExtents.clear();
     for (const auto& source : model.meshes) {
         if (source.vertices.empty()) continue;
         if (hasLodZero && source.lodLevel != 0) continue;
@@ -500,6 +502,16 @@ bool prepareGeometry(
         mesh.vertices.reserve(source.vertices.size());
 
         const Transform& bindPivot = bindWorld[source.pivotIndex];
+        Vec3 meshMinimum{
+            std::numeric_limits<float>::max(),
+            std::numeric_limits<float>::max(),
+            std::numeric_limits<float>::max()
+        };
+        Vec3 meshMaximum{
+            -std::numeric_limits<float>::max(),
+            -std::numeric_limits<float>::max(),
+            -std::numeric_limits<float>::max()
+        };
         for (const auto& vertex : source.vertices) {
             const Vec3 bindPosition{
                 vertex.position[0], vertex.position[1], vertex.position[2]
@@ -525,6 +537,12 @@ bool prepareGeometry(
             maximum.x = std::max(maximum.x, boundsPosition.x);
             maximum.y = std::max(maximum.y, boundsPosition.y);
             maximum.z = std::max(maximum.z, boundsPosition.z);
+            meshMinimum.x = std::min(meshMinimum.x, boundsPosition.x);
+            meshMinimum.y = std::min(meshMinimum.y, boundsPosition.y);
+            meshMinimum.z = std::min(meshMinimum.z, boundsPosition.z);
+            meshMaximum.x = std::max(meshMaximum.x, boundsPosition.x);
+            meshMaximum.y = std::max(meshMaximum.y, boundsPosition.y);
+            meshMaximum.z = std::max(meshMaximum.z, boundsPosition.z);
 
             // Keep rigid vertices in pivot-local space. buildGpuVertices
             // applies the animated pivot exactly once for each rendered frame.
@@ -533,7 +551,10 @@ bool prepareGeometry(
                 {vertex.uv0[0], vertex.uv0[1]}
             });
         }
-        if (!mesh.vertices.empty()) output.push_back(std::move(mesh));
+        if (!mesh.vertices.empty()) {
+            meshExtents.push_back(sub(meshMaximum, meshMinimum));
+            output.push_back(std::move(mesh));
+        }
     }
 
     if (output.empty()) return false;
@@ -994,6 +1015,7 @@ class ModelPreviewEngine final : public Engine {
 public:
     ModelPreviewEngine(
         std::vector<CpuMesh> meshes,
+        std::vector<Vec3> meshExtents,
         std::vector<assets::RgbaImage> textures,
         std::vector<std::string> textureNames,
         std::vector<assets::ModelPivot> pivots,
@@ -1003,6 +1025,7 @@ public:
         float modelScale,
         std::string animationDiagnostics)
         : meshes_(std::move(meshes)),
+          meshExtents_(std::move(meshExtents)),
           textures_(std::move(textures)),
           textureNames_(std::move(textureNames)),
           pivots_(std::move(pivots)),
@@ -1384,7 +1407,22 @@ public:
                << (largestExtent > 0.0F ? modelExtent_.y / largestExtent : 0.0F)
                << ", "
                << (largestExtent > 0.0F ? modelExtent_.z / largestExtent : 0.0F)
-               << "\nMODEL TEXTURES"
+               << "\nMESH BOUNDS";
+        for (std::size_t i = 0;
+             i < meshExtents_.size() && i < meshes_.size(); ++i) {
+            const auto& extent = meshExtents_[i];
+            report << "\nM" << i << " size XYZ: "
+                   << extent.x << ", " << extent.y << ", " << extent.z
+                   << " | normalized: "
+                   << (largestExtent > 0.0F ? extent.x / largestExtent : 0.0F)
+                   << ", "
+                   << (largestExtent > 0.0F ? extent.y / largestExtent : 0.0F)
+                   << ", "
+                   << (largestExtent > 0.0F ? extent.z / largestExtent : 0.0F)
+                   << " | vertices: " << meshes_[i].vertices.size()
+                   << " | " << (meshes_[i].skinned ? "SKINNED" : "RIGID");
+        }
+        report << "\nMODEL TEXTURES"
                << "\nNames: " << textureNames_.size()
                << "\nDecoded: " << decodedTextures
                << "\nUploaded GLES: " << uploadedTextures
@@ -1817,6 +1855,7 @@ private:
     char shaderError_[1024]{};
 
     std::vector<CpuMesh> meshes_;
+    std::vector<Vec3> meshExtents_;
     std::vector<assets::RgbaImage> textures_;
     std::vector<std::string> textureNames_;
     std::vector<assets::ModelPivot> pivots_;
@@ -1884,11 +1923,14 @@ std::unique_ptr<Engine> createEngine(
         }
 
         std::vector<CpuMesh> geometry;
+        std::vector<Vec3> meshExtents;
         Vec3 modelCenter{};
         Vec3 modelExtent{};
         float modelScale = 1.0F;
 
-        if (!prepareGeometry(model, geometry, modelCenter, modelExtent, modelScale)) {
+        if (!prepareGeometry(
+                model, geometry, modelCenter, modelExtent,
+                meshExtents, modelScale)) {
             __android_log_print(
                 ANDROID_LOG_ERROR, kTag,
                 "Could not prepare model geometry");
@@ -1902,6 +1944,7 @@ std::unique_ptr<Engine> createEngine(
 
         return std::make_unique<ModelPreviewEngine>(
             std::move(geometry),
+            std::move(meshExtents),
             std::move(textures),
             std::move(model.textures),
             std::move(model.pivots),
