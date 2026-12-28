@@ -2336,7 +2336,7 @@ void main() {
         color += vec3(0.018, 0.012, 0.008) * abs(workload);
     }
 
-    float vignette = smoothstep(0.95, 0.22, length((uv - 0.5) * vec2(0.9, 1.0)));
+    float vignette = 1.0 - smoothstep(0.22, 0.95, length((uv - 0.5) * vec2(0.9, 1.0)));
     color *= 0.78 + 0.22 * vignette;
     color += (hash1(floor(uv.x * 900.0 + uv.y * 1200.0) + t) - 0.5) * 0.012;
     outColor = vec4(color, 1.0);
