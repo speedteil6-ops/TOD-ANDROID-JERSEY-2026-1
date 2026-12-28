@@ -593,6 +593,186 @@ public final class MainActivity extends Activity
             });
         });
     }
+    @Override
+    protected void onActivityResult(
+            int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+
+        if (requestCode == SAVE_DIAGNOSTICS || requestCode == SAVE_ENGINE_REPORT) {
+            if (resultCode == RESULT_OK && data != null
+                    && data.getData() != null) {
+                Uri uri = data.getData();
+                final String report = pendingReport;
+                final int reportRequestCode = requestCode;
+
+                ioExecutor.execute(() -> {
+                    try {
+                        byte[] reportBytes = report.getBytes("UTF-8");
+                        if (reportBytes.length == 0) {
+                            throw new Exception("Report content is empty; nothing was written");
+                        }
+
+                        // Explicit truncate-and-write mode avoids provider-specific
+                        // ambiguity in the default "w" mode of ACTION_CREATE_DOCUMENT.
+                        try (OutputStream output =
+                                     getContentResolver().openOutputStream(uri, "wt")) {
+                            if (output == null) {
+                                throw new Exception("Cannot open output file");
+                            }
+                            output.write(reportBytes);
+                            output.flush();
+                        } // Close before reporting success to the UI.
+
+                        long providerSize = -1;
+                        try (android.database.Cursor cursor =
+                                     getContentResolver().query(
+                                             uri,
+                                             new String[]{android.provider.OpenableColumns.SIZE},
+                                             null, null, null)) {
+                            if (cursor != null && cursor.moveToFirst()) {
+                                int sizeColumn = cursor.getColumnIndex(
+                                        android.provider.OpenableColumns.SIZE);
+                                if (sizeColumn >= 0 && !cursor.isNull(sizeColumn)) {
+                                    providerSize = cursor.getLong(sizeColumn);
+                                }
+                            }
+                        } catch (Exception ignored) {
+                            // Some document providers do not expose a size column.
+                        }
+
+                        final long savedSize = providerSize;
+                        runOnUiThread(() -> status.append(
+                                (reportRequestCode == SAVE_ENGINE_REPORT
+                                        ? "\nEngine report saved: "
+                                        : "\nDiagnostics saved: ")
+                                + reportBytes.length + " bytes written; provider size="
+                                + (savedSize >= 0 ? savedSize : "unavailable") + "."));
+                    } catch (Exception error) {
+                        runOnUiThread(() ->
+                                status.append("\nExport failed: "
+                                        + error.getMessage()));
+                    }
+                });
+            } else if (requestCode == SAVE_ENGINE_REPORT) {
+                runOnUiThread(() -> engineReportButton.setEnabled(true));
+            }
+            return;
+        }
+
+        if (requestCode != PICK_NAZ || resultCode != RESULT_OK
+                || data == null || data.getData() == null) {
+            return;
+        }
+
+        Uri uri = data.getData();
+        importButton.setEnabled(false);
+        status.setText("Копирование blocks.naz...");
+        showDiagnosticsOnError();
+        // Keep this stability build isolated: do not scan the 129 MB archive
+        // before the first frame. The resource indexer will be enabled once
+        // the actual map/scene decoder is ready.
+        ioExecutor.execute(() -> {
+            String result;
+            boolean imported = false;
+            File directory = new File(getFilesDir(), "game-data");
+            File temporary = new File(directory, "blocks.naz.part");
+            File destination = new File(directory, "blocks.naz");
+
+            try {
+                if (!directory.isDirectory() && !directory.mkdirs()) {
+                    throw new Exception("Cannot create game-data directory");
+                }
+
+                long copied = 0;
+                try (InputStream input =
+                             getContentResolver().openInputStream(uri);
+                     FileOutputStream output =
+                             new FileOutputStream(temporary, false)) {
+                    if (input == null) {
+                        throw new Exception("Cannot open selected file");
+                    }
+                    byte[] buffer = new byte[256 * 1024];
+                    int count;
+                    while ((count = input.read(buffer)) != -1) {
+                        output.write(buffer, 0, count);
+                        copied += count;
+                    }
+                    output.getFD().sync();
+                }
+
+                if (copied == 0) {
+                    throw new Exception("Selected file is empty");
+                }
+                File backup = new File(directory, "blocks.naz.previous");
+                if (backup.exists() && !backup.delete()) {
+                    throw new Exception("Cannot remove previous backup");
+                }
+                boolean hadPreviousArchive = destination.exists();
+                if (hadPreviousArchive && !destination.renameTo(backup)) {
+                    throw new Exception("Cannot preserve previous blocks.naz");
+                }
+                if (!temporary.renameTo(destination)) {
+                    if (hadPreviousArchive) {
+                        backup.renameTo(destination);
+                    }
+                    throw new Exception("Cannot finalize blocks.naz");
+                }
+                if (backup.exists()) {
+                    backup.delete();
+                }
+
+                runOnUiThread(() -> status.setText(
+                        "Архив скопирован. Запуск 10-секундного теста графики..."));
+
+                String catalog =
+                        "RESOURCE INDEX SKIPPED FOR STARTUP STABILITY TEST\n"
+                        + "blocks.naz copied: " + copied + " bytes\n"
+                        + "Model preview: disabled\n"
+                        + "Ram animation scan: disabled\n"
+                        + "Reason: first-frame stability is being tested without "
+                        + "the full archive scan.\n"
+                        + "Map, mission and cutscene decoding remain a separate "
+                        + "implementation step.\n";
+
+                boolean catalogSaved = false;
+                try (FileOutputStream catalogOutput = new FileOutputStream(
+                        new File(directory, "tod-resource-catalog.txt"), false)) {
+                    catalogOutput.write(catalog.getBytes("UTF-8"));
+                    catalogOutput.getFD().sync();
+                    catalogSaved = true;
+                } catch (Exception catalogError) {
+                    catalog += "\nCATALOG CACHE WRITE FAILED: "
+                            + catalogError.getMessage();
+                }
+
+                result = "blocks.naz успешно импортирован."
+                        + "\nРазмер файла: " + copied + " байт."
+                        + "\nКаталог ресурсов: "
+                        + (catalogSaved ? "сохранён." : "не сохранён; см. отчёт.");
+                imported = true;
+            } catch (Exception error) {
+                result = "Import failed:\n" + error.getMessage();
+            } finally {
+                temporary.delete();
+            }
+
+            final String message = result;
+            final boolean success = imported;
+            runOnUiThread(() -> {
+                status.setText(message);
+                importButton.setEnabled(true);
+                if (success) {
+                    diagnosticsVisible = false;
+                    diagnosticsPanel.setVisibility(View.GONE);
+                    diagnosticsButton.setText("Диагностика");
+                    startRenderer(directory);
+                } else {
+                    showDiagnosticsOnError();
+                }
+            });
+        });
+    }
+
     private void startRenderer(File directory) {
         if (!nativeLoaded) {
             status.setText("Native library is not loaded.");
