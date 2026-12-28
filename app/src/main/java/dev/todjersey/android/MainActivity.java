@@ -462,8 +462,15 @@ public final class MainActivity extends Activity
                 nativeHandle, proceduralAnimationEnabled);
         attachedSurface = null;
         surfaceRetryCount = 0;
-        attachSurface();
         nativeSetResumed(nativeHandle, resumed);
+        if (surfaceWidth <= 0 || surfaceHeight <= 0) {
+            surfaceWidth = surfaceView.getWidth();
+            surfaceHeight = surfaceView.getHeight();
+        }
+        recordSurfaceEvent("Renderer start: resumed=" + resumed
+                + ", view=" + surfaceView.getWidth() + "x" + surfaceView.getHeight()
+                + ", surfaceSize=" + surfaceWidth + "x" + surfaceHeight);
+        attachSurface();
         if (!surfaceAvailable) {
             mainHandler.removeCallbacks(surfaceAttachRetry);
             mainHandler.postDelayed(surfaceAttachRetry, 250);
@@ -495,8 +502,15 @@ public final class MainActivity extends Activity
             attachedSurface = surface;
             recordSurfaceEvent("Native Surface attached.");
         }
+        if (surfaceWidth <= 0 || surfaceHeight <= 0) {
+            surfaceWidth = surfaceView.getWidth();
+            surfaceHeight = surfaceView.getHeight();
+        }
         if (surfaceWidth > 0 && surfaceHeight > 0) {
             nativeResize(nativeHandle, surfaceWidth, surfaceHeight);
+            recordSurfaceEvent("Native resize sent: " + surfaceWidth + "x" + surfaceHeight + ".");
+        } else {
+            recordSurfaceEvent("Native resize deferred: view has zero size.");
         }
         surfaceRetryCount = 0;
         mainHandler.removeCallbacks(surfaceAttachRetry);
