@@ -569,7 +569,9 @@ public final class MainActivity extends Activity
             // Retry after the view has completed the resume/layout transition.
             surfaceRetryCount = 0;
             mainHandler.removeCallbacks(surfaceAttachRetry);
-            mainHandler.post(surfaceView::postInvalidate);
+            mainHandler.post(() -> {
+                if (resumed && nativeHandle != 0) attachSurface();
+            });
             mainHandler.postDelayed(surfaceAttachRetry, 100);
             attachSurface();
         }
