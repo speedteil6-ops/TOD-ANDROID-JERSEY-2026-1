@@ -5,6 +5,7 @@
 
 #include <android/native_window.h>
 
+#include <atomic>
 #include <condition_variable>
 #include <cstdint>
 #include <memory>
@@ -28,6 +29,7 @@ public:
     void resize(int width, int height) noexcept;
     void setResumed(bool resumed) noexcept;
     void reloadResources() noexcept;
+    void setProceduralAnimation(bool enabled) noexcept;
     void shutdown() noexcept;
 
     std::string status() const;
@@ -60,6 +62,7 @@ private:
 
     State desired_;
     std::string status_ = "WAITING_FOR_SURFACE";
+    std::atomic<bool> proceduralAnimation_{false};
 
     std::uint64_t appliedRevision_ = 0;
     std::once_flag shutdownOnce_;
