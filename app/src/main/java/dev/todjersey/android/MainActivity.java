@@ -766,11 +766,48 @@ public final class MainActivity extends Activity
                     diagnosticsPanel.setVisibility(View.GONE);
                     diagnosticsButton.setText("Диагностика");
                     startRenderer(directory);
+                    scanResourceCatalogInBackground(directory);
                 } else {
                     showDiagnosticsOnError();
                 }
             });
         });
+    }
+
+    private void scanResourceCatalogInBackground(File directory) {
+        if (!nativeLoaded || directory == null) return;
+
+        status.append("\\nПервый кадр запущен. Каталог ресурсов сканируется в фоне...");
+        mainHandler.postDelayed(() -> ioExecutor.execute(() -> {
+            String result;
+            File temporary = new File(directory, "tod-resource-catalog.txt.part");
+            File destination = new File(directory, "tod-resource-catalog.txt");
+            try {
+                String catalog = nativeValidateNaz(directory.getAbsolutePath());
+                if (catalog == null || catalog.trim().isEmpty()) {
+                    throw new Exception("Native resource scan returned an empty report");
+                }
+                try (FileOutputStream output = new FileOutputStream(temporary, false)) {
+                    output.write(catalog.getBytes("UTF-8"));
+                    output.getFD().sync();
+                }
+                if (destination.exists() && !destination.delete()) {
+                    throw new Exception("Cannot replace previous resource catalog");
+                }
+                if (!temporary.renameTo(destination)) {
+                    throw new Exception("Cannot finalize resource catalog");
+                }
+                int newline = catalog.indexOf('\\n');
+                result = "Каталог ресурсов готов: "
+                        + (newline > 0 ? catalog.substring(0, newline) : catalog)
+                        + ". Отчёт включает типы MAIN, имена fragment/movie/cutscene и ограниченные образцы fragment.";
+            } catch (Exception error) {
+                temporary.delete();
+                result = "Сканирование ресурсов не удалось: " + error.getMessage();
+            }
+            final String message = result;
+            runOnUiThread(() -> status.append("\\n" + message));
+        }), 1500);
     }
 
     private void startRenderer(File directory) {
