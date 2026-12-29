@@ -4,17 +4,22 @@
 #include "assets/vfs.hpp"
 
 #include <GLES3/gl3.h>
+#include <aaudio/AAudio.h>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
+#include <libavutil/channel_layout.h>
 #include <libavutil/error.h>
 #include <libavutil/imgutils.h>
 #include <libavutil/mem.h>
+#include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
 }
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <cerrno>
 #include <cmath>
 #include <cstdint>
@@ -36,6 +41,58 @@ constexpr std::uint64_t kMaxVideoPixels = 3840ULL * 2160ULL;
 struct SourceReader {
     std::unique_ptr<assets::ByteSource> source;
     std::uint64_t position = 0;
+};
+
+constexpr int kAudioSampleRate = 48000;
+constexpr int kAudioChannelCount = 2;
+
+class AudioRingBuffer final {
+public:
+    static constexpr std::uint64_t kCapacityFrames = 1U << 18U;
+
+    std::size_t write(const float* input, std::size_t frames) noexcept {
+        if (!input || frames == 0) return 0;
+        const std::uint64_t writeAt = writeFrame_.load(std::memory_order_relaxed);
+        const std::uint64_t readAt = readFrame_.load(std::memory_order_acquire);
+        const std::uint64_t pending = writeAt >= readAt ? writeAt - readAt : 0;
+        const std::uint64_t freeFrames = pending >= kCapacityFrames
+            ? 0 : kCapacityFrames - pending;
+        const std::size_t count = static_cast<std::size_t>(
+            std::min<std::uint64_t>(frames, freeFrames));
+        for (std::size_t i = 0; i < count; ++i) {
+            const std::size_t slot = static_cast<std::size_t>(
+                (writeAt + i) & (kCapacityFrames - 1U)) * kAudioChannelCount;
+            samples_[slot] = input[i * kAudioChannelCount];
+            samples_[slot + 1U] = input[i * kAudioChannelCount + 1U];
+        }
+        writeFrame_.store(writeAt + count, std::memory_order_release);
+        return count;
+    }
+
+    void read(float* output, std::size_t frames) noexcept {
+        if (!output || frames == 0) return;
+        const std::uint64_t readAt = readFrame_.load(std::memory_order_relaxed);
+        const std::uint64_t writeAt = writeFrame_.load(std::memory_order_acquire);
+        const std::uint64_t pending = writeAt >= readAt ? writeAt - readAt : 0;
+        const std::size_t count = static_cast<std::size_t>(
+            std::min<std::uint64_t>(frames, pending));
+        for (std::size_t i = 0; i < count; ++i) {
+            const std::size_t slot = static_cast<std::size_t>(
+                (readAt + i) & (kCapacityFrames - 1U)) * kAudioChannelCount;
+            output[i * kAudioChannelCount] = samples_[slot];
+            output[i * kAudioChannelCount + 1U] = samples_[slot + 1U];
+        }
+        if (count < frames) {
+            std::fill(output + count * kAudioChannelCount,
+                      output + frames * kAudioChannelCount, 0.0F);
+        }
+        readFrame_.store(readAt + count, std::memory_order_release);
+    }
+
+private:
+    std::array<float, kCapacityFrames * kAudioChannelCount> samples_{};
+    std::atomic<std::uint64_t> readFrame_{0};
+    std::atomic<std::uint64_t> writeFrame_{0};
 };
 
 int readSource(void* opaque, std::uint8_t* buffer, int bufferSize) {
@@ -245,7 +302,125 @@ public:
         width_ = codec_->width;
         height_ = codec_->height;
         decoderReady_ = true;
-        status_ = "BINK1_DECODER_READY";
+        const bool audioOpened = openAudioDecoder();
+        status_ = audioOpened
+            ? "BINK1_DECODER_READY | BINK_AUDIO_READY"
+            : "BINK1_DECODER_READY | VIDEO_ONLY: " + audioStatus_;
+        return true;
+    }
+
+    bool openAudioDecoder() {
+        for (unsigned int i = 0; i < format_->nb_streams; ++i) {
+            AVStream* stream = format_->streams[i];
+            if (!stream || !stream->codecpar
+                || stream->codecpar->codec_type != AVMEDIA_TYPE_AUDIO) {
+                continue;
+            }
+
+            const AVCodec* decoder = avcodec_find_decoder(stream->codecpar->codec_id);
+            if (!decoder) continue;
+
+            audioCodec_ = avcodec_alloc_context3(decoder);
+            if (!audioCodec_) {
+                audioStatus_ = "AUDIO_CODEC_CONTEXT_ALLOCATION_FAILED";
+                return false;
+            }
+            int result = avcodec_parameters_to_context(audioCodec_, stream->codecpar);
+            if (result < 0) {
+                audioStatus_ = "AUDIO_CODEC_PARAMETERS_FAILED: " + ffmpegError(result);
+                return false;
+            }
+            audioCodec_->thread_count = 1;
+            result = avcodec_open2(audioCodec_, decoder, nullptr);
+            if (result < 0) {
+                audioStatus_ = "AUDIO_DECODER_OPEN_FAILED: " + ffmpegError(result);
+                return false;
+            }
+            if (audioCodec_->sample_rate <= 0
+                || audioCodec_->sample_fmt == AV_SAMPLE_FMT_NONE) {
+                audioStatus_ = "AUDIO_STREAM_FORMAT_INVALID";
+                return false;
+            }
+
+            AVChannelLayout inputLayout{};
+            if (audioCodec_->ch_layout.nb_channels > 0) {
+                result = av_channel_layout_copy(&inputLayout, &audioCodec_->ch_layout);
+                if (result < 0) {
+                    audioStatus_ = "AUDIO_CHANNEL_LAYOUT_COPY_FAILED";
+                    return false;
+                }
+            } else {
+                av_channel_layout_default(&inputLayout, 2);
+            }
+            AVChannelLayout outputLayout = AV_CHANNEL_LAYOUT_STEREO;
+            result = swr_alloc_set_opts2(
+                &audioResampler_,
+                &outputLayout, AV_SAMPLE_FMT_FLT, kAudioSampleRate,
+                &inputLayout, audioCodec_->sample_fmt, audioCodec_->sample_rate,
+                0, nullptr);
+            av_channel_layout_uninit(&inputLayout);
+            if (result < 0 || !audioResampler_) {
+                audioStatus_ = "AUDIO_RESAMPLER_CREATE_FAILED";
+                return false;
+            }
+            result = swr_init(audioResampler_);
+            if (result < 0) {
+                audioStatus_ = "AUDIO_RESAMPLER_INIT_FAILED: " + ffmpegError(result);
+                return false;
+            }
+
+            audioFrame_ = av_frame_alloc();
+            if (!audioFrame_) {
+                audioStatus_ = "AUDIO_FRAME_ALLOCATION_FAILED";
+                return false;
+            }
+            if (!openAudioOutput()) return false;
+
+            audioStreamIndex_ = static_cast<int>(i);
+            audioEnabled_ = true;
+            audioStatus_ = "AAUDIO_48KHZ_STEREO_FLOAT";
+            return true;
+        }
+
+        audioStatus_ = "BINK_AUDIO_STREAM_NOT_FOUND_OR_DECODER_UNAVAILABLE";
+        return false;
+    }
+
+    bool openAudioOutput() {
+        AAudioStreamBuilder* builder = nullptr;
+        aaudio_result_t result = AAudio_createStreamBuilder(&builder);
+        if (result != AAUDIO_OK || !builder) {
+            audioStatus_ = "AAUDIO_BUILDER_FAILED_" + std::to_string(result);
+            return false;
+        }
+
+        AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_OUTPUT);
+        AAudioStreamBuilder_setSharingMode(builder, AAUDIO_SHARING_MODE_SHARED);
+        AAudioStreamBuilder_setPerformanceMode(builder, AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+        AAudioStreamBuilder_setUsage(builder, AAUDIO_USAGE_MEDIA);
+        AAudioStreamBuilder_setContentType(builder, AAUDIO_CONTENT_TYPE_MOVIE);
+        AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_FLOAT);
+        AAudioStreamBuilder_setChannelCount(builder, kAudioChannelCount);
+        AAudioStreamBuilder_setSampleRate(builder, kAudioSampleRate);
+        AAudioStreamBuilder_setDataCallback(
+            builder, &BinkVideoEngine::audioDataCallback, this);
+
+        result = AAudioStreamBuilder_openStream(builder, &audioStream_);
+        AAudioStreamBuilder_delete(builder);
+        if (result != AAUDIO_OK || !audioStream_) {
+            audioStatus_ = "AAUDIO_OPEN_FAILED_" + std::to_string(result);
+            audioStream_ = nullptr;
+            return false;
+        }
+
+        if (AAudioStream_getFormat(audioStream_) != AAUDIO_FORMAT_PCM_FLOAT
+            || AAudioStream_getChannelCount(audioStream_) != kAudioChannelCount
+            || AAudioStream_getSampleRate(audioStream_) != kAudioSampleRate) {
+            audioStatus_ = "AAUDIO_UNEXPECTED_OUTPUT_FORMAT";
+            AAudioStream_close(audioStream_);
+            audioStream_ = nullptr;
+            return false;
+        }
         return true;
     }
 
@@ -331,7 +506,9 @@ void main() {
             abandonGraphics();
             return false;
         }
-        status_ = "BINK1_VIDEO_PLAYER_READY";
+        status_ = audioEnabled_
+            ? "BINK1_VIDEO_PLAYER_READY | AUDIO_READY"
+            : "BINK1_VIDEO_PLAYER_READY | VIDEO_ONLY: " + audioStatus_;
         return true;
     }
 
@@ -357,7 +534,10 @@ void main() {
         if (!decoderReady_ || !program_ || !texture_) return;
 
         if (!uploaded_) {
-            if (decodeNextFrame()) uploadFrame();
+            if (decodeNextFrame()) {
+                uploadFrame();
+                startAudioOutput();
+            }
         } else if (!finished_) {
             accumulator_ += std::max(0.0, std::min(time.deltaSeconds, 0.25));
             int decoded = 0;
@@ -394,6 +574,117 @@ void main() {
     }
 
 private:
+    static aaudio_data_callback_result_t audioDataCallback(
+        AAudioStream*, void* userData, void* audioData, std::int32_t numFrames) {
+        auto* self = static_cast<BinkVideoEngine*>(userData);
+        if (!self || !audioData || numFrames <= 0) {
+            return AAUDIO_CALLBACK_RESULT_STOP;
+        }
+        self->audioRing_.read(
+            static_cast<float*>(audioData), static_cast<std::size_t>(numFrames));
+        return AAUDIO_CALLBACK_RESULT_CONTINUE;
+    }
+
+    void startAudioOutput() noexcept {
+        if (!audioStream_ || audioStarted_) return;
+        const aaudio_result_t result = AAudioStream_requestStart(audioStream_);
+        if (result == AAUDIO_OK) {
+            audioStarted_ = true;
+        } else {
+            audioStatus_ = "AAUDIO_START_FAILED_" + std::to_string(result);
+            audioEnabled_ = false;
+        }
+    }
+
+    bool drainAudioFrames() noexcept {
+        if (!audioEnabled_ || !audioCodec_ || !audioFrame_ || !audioResampler_) {
+            return false;
+        }
+        for (;;) {
+            const int result = avcodec_receive_frame(audioCodec_, audioFrame_);
+            if (result == AVERROR(EAGAIN) || result == AVERROR_EOF) return true;
+            if (result < 0) {
+                audioStatus_ = "BINK_AUDIO_DECODE_FAILED: " + ffmpegError(result);
+                audioEnabled_ = false;
+                return false;
+            }
+
+            const std::int64_t delayed = swr_get_delay(
+                audioResampler_, audioCodec_->sample_rate);
+            const std::int64_t capacity64 = av_rescale_rnd(
+                delayed + audioFrame_->nb_samples,
+                kAudioSampleRate, audioCodec_->sample_rate, AV_ROUND_UP);
+            if (capacity64 <= 0 || capacity64 > 1'048'576) {
+                audioStatus_ = "BINK_AUDIO_FRAME_TOO_LARGE";
+                audioEnabled_ = false;
+                av_frame_unref(audioFrame_);
+                return false;
+            }
+
+            try {
+                audioPcm_.resize(static_cast<std::size_t>(capacity64)
+                                 * kAudioChannelCount);
+            } catch (...) {
+                audioStatus_ = "BINK_AUDIO_BUFFER_ALLOCATION_FAILED";
+                audioEnabled_ = false;
+                av_frame_unref(audioFrame_);
+                return false;
+            }
+
+            std::uint8_t* output[] = {
+                reinterpret_cast<std::uint8_t*>(audioPcm_.data())
+            };
+            const auto* input = const_cast<const std::uint8_t**>(
+                audioFrame_->extended_data);
+            const int converted = swr_convert(
+                audioResampler_, output, static_cast<int>(capacity64),
+                input, audioFrame_->nb_samples);
+            av_frame_unref(audioFrame_);
+            if (converted < 0) {
+                audioStatus_ = "BINK_AUDIO_RESAMPLE_FAILED: " + ffmpegError(converted);
+                audioEnabled_ = false;
+                return false;
+            }
+            if (converted > 0) {
+                const std::size_t written = audioRing_.write(
+                    audioPcm_.data(), static_cast<std::size_t>(converted));
+                if (written < static_cast<std::size_t>(converted)) {
+                    audioStatus_ = "BINK_AUDIO_RING_BUFFER_OVERRUN";
+                }
+            }
+        }
+    }
+
+    void decodeAudioPacket(const AVPacket* packet) noexcept {
+        if (!audioEnabled_ || !audioCodec_ || !packet) return;
+        int result = avcodec_send_packet(audioCodec_, packet);
+        if (result == AVERROR(EAGAIN)) {
+            if (!drainAudioFrames()) return;
+            result = avcodec_send_packet(audioCodec_, packet);
+        }
+        if (result < 0) {
+            audioStatus_ = "BINK_AUDIO_PACKET_SUBMIT_FAILED: " + ffmpegError(result);
+            audioEnabled_ = false;
+            return;
+        }
+        drainAudioFrames();
+    }
+
+    void flushAudioDecoder() noexcept {
+        if (!audioEnabled_ || audioFlushSent_ || !audioCodec_) return;
+        audioFlushSent_ = true;
+        int result = avcodec_send_packet(audioCodec_, nullptr);
+        if (result == AVERROR(EAGAIN)) {
+            drainAudioFrames();
+            result = avcodec_send_packet(audioCodec_, nullptr);
+        }
+        if (result >= 0 || result == AVERROR_EOF) {
+            drainAudioFrames();
+        } else {
+            audioStatus_ = "BINK_AUDIO_FLUSH_FAILED: " + ffmpegError(result);
+        }
+    }
+
     bool decodeNextFrame() noexcept {
         if (!decoderReady_ || finished_) return false;
         for (;;) {
@@ -433,7 +724,7 @@ private:
                 status_ = "BINK1_PLAYING | frame "
                     + std::to_string(decodedFrames_)
                     + (frameCount_ ? "/" + std::to_string(frameCount_) : "")
-                    + " | audio not connected";
+                    + (audioEnabled_ ? " | audio=ON" : " | audio=OFF");
                 return true;
             }
             if (result == AVERROR_EOF) {
@@ -448,6 +739,7 @@ private:
             }
 
             if (demuxEof_) {
+                flushAudioDecoder();
                 if (!flushSent_) {
                     result = avcodec_send_packet(codec_, nullptr);
                     flushSent_ = true;
@@ -465,6 +757,11 @@ private:
 
             bool packetSent = false;
             while ((result = av_read_frame(format_, packet_)) >= 0) {
+                if (audioEnabled_ && packet_->stream_index == audioStreamIndex_) {
+                    decodeAudioPacket(packet_);
+                    av_packet_unref(packet_);
+                    continue;
+                }
                 if (packet_->stream_index == videoStream_) {
                     result = avcodec_send_packet(codec_, packet_);
                     av_packet_unref(packet_);
@@ -522,6 +819,16 @@ private:
 
     void closeDecoder() noexcept {
         decoderReady_ = false;
+        if (audioStream_) {
+            if (audioStarted_) AAudioStream_requestStop(audioStream_);
+            AAudioStream_close(audioStream_);
+            audioStream_ = nullptr;
+        }
+        audioStarted_ = false;
+        audioEnabled_ = false;
+        if (audioFrame_) av_frame_free(&audioFrame_);
+        if (audioCodec_) avcodec_free_context(&audioCodec_);
+        if (audioResampler_) swr_free(&audioResampler_);
         if (sws_) sws_freeContext(sws_);
         sws_ = nullptr;
         if (packet_) av_packet_free(&packet_);
@@ -539,8 +846,15 @@ private:
     AVCodecContext* codec_ = nullptr;
     AVFrame* frame_ = nullptr;
     AVPacket* packet_ = nullptr;
+    AVCodecContext* audioCodec_ = nullptr;
+    AVFrame* audioFrame_ = nullptr;
+    SwrContext* audioResampler_ = nullptr;
+    AAudioStream* audioStream_ = nullptr;
+    AudioRingBuffer audioRing_;
+    std::vector<float> audioPcm_;
     SwsContext* sws_ = nullptr;
     int videoStream_ = -1;
+    int audioStreamIndex_ = -1;
     int width_ = 0;
     int height_ = 0;
     int screenWidth_ = 0;
@@ -550,6 +864,9 @@ private:
     double frameDuration_ = 1.0 / 30.0;
     double accumulator_ = 0.0;
     bool decoderReady_ = false;
+    bool audioEnabled_ = false;
+    bool audioStarted_ = false;
+    bool audioFlushSent_ = false;
     bool demuxEof_ = false;
     bool flushSent_ = false;
     bool finished_ = false;
@@ -560,6 +877,7 @@ private:
     GLuint vao_ = 0;
     GLint samplerLocation_ = -1;
     std::string status_ = "BINK_NOT_INITIALIZED";
+    std::string audioStatus_ = "BINK_AUDIO_NOT_INITIALIZED";
     std::string graphicsError_;
 };
 
