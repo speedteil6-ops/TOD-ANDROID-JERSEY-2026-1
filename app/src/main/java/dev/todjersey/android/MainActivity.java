@@ -991,8 +991,6 @@ public final class MainActivity extends Activity
                         .setTitle("Модели из blocks.naz")
                         .setView(scroll)
                         .setPositiveButton("Закрыть", null)
-                        .setNeutralButton("Экспорт отчёта", (dialog, which) ->
-                                exportDiagnostics())
                         .show();
             });
         });
