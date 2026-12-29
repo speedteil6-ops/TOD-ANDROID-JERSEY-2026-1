@@ -583,7 +583,7 @@ Java_dev_todjersey_android_MainActivity_nativeValidateModels(
                         ++modelSkinnedMeshes;
                     }
                 }
-                if (catalogLines < 40) {
+                if (catalogLines < 512) {
                     if (catalogLines) catalog << "\n";
                     catalog << model.name
                             << " | pivots: " << model.pivots.size()
