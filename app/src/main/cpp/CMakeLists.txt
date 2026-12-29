@@ -44,4 +44,4 @@ set_target_properties(tod_android PROPERTIES
 target_include_directories(tod_android PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${FFMPEG_INCLUDE_DIR})
 target_compile_options(tod_android PRIVATE -Wall -Wextra -Wpedantic)
 target_link_options(tod_android PRIVATE "LINKER:-z,max-page-size=16384")
-target_link_libraries(tod_android PRIVATE tod_archive_core ffmpeg_avformat ffmpeg_avcodec ffmpeg_swscale ffmpeg_swresample ffmpeg_avutil android log EGL GLESv3 m dl)
+target_link_libraries(tod_android PRIVATE tod_archive_core ffmpeg_avformat ffmpeg_avcodec ffmpeg_swscale ffmpeg_swresample ffmpeg_avutil aaudio android log EGL GLESv3 m dl)
