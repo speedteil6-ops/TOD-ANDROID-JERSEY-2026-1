@@ -3,6 +3,9 @@ package dev.todjersey.android;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.widget.Toast;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Build;
@@ -157,7 +160,7 @@ public final class MainActivity extends Activity
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
 
         diagnosticsButton = new Button(this);
-        diagnosticsButton.setText("Диагн.");
+        diagnosticsButton.setText("МЕНЮ");
         topBar.addView(diagnosticsButton, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
 
@@ -314,7 +317,7 @@ public final class MainActivity extends Activity
         binkImportButton.setEnabled(nativeLoaded);
         importButton.setOnClickListener(v -> chooseNaz());
         binkImportButton.setOnClickListener(v -> chooseBink());
-        diagnosticsButton.setOnClickListener(v -> toggleDiagnostics());
+        diagnosticsButton.setOnClickListener(v -> showControlMenu());
         exportButton.setOnClickListener(v -> exportDiagnostics());
 
         // App updates preserve internal files. Reuse an already imported archive
@@ -441,6 +444,81 @@ public final class MainActivity extends Activity
         button.setPadding(dp(3), dp(2), dp(3), dp(2));
         button.setMinHeight(dp(44));
         button.setMinimumHeight(dp(44));
+    }
+
+    private void showControlMenu() {
+        final String[] actions = {
+                "Импортировать blocks.naz",
+                "Импортировать видео BIK",
+                "Загрузить / скрыть Рама",
+                "Включить / выключить анимацию Рама",
+                "Проверить модели окружения",
+                "Найти вступление в blocks.naz",
+                "Показать / скрыть диагностику",
+                "Скопировать отчёт моделей",
+                "Сохранить полный отчёт",
+                "Отчёт движка и анимации",
+                "Показать последние логи",
+                "Старт / стоп рендера",
+                "GPU-нагрузка (тест)"
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("TOD — главное меню")
+                .setItems(actions, (dialog, which) -> {
+                    switch (which) {
+                        case 0: chooseNaz(); break;
+                        case 1: chooseBink(); break;
+                        case 2: toggleRamPreview(); break;
+                        case 3: toggleOriginalAnimation(); break;
+                        case 4: scanModelsInBackground(); break;
+                        case 5: searchAndExtractIntroBik(); break;
+                        case 6: toggleDiagnostics(); break;
+                        case 7: copyModelReport(); break;
+                        case 8: exportDiagnostics(); break;
+                        case 9: exportEngineReport(); break;
+                        case 10: showLogs(); break;
+                        case 11: toggleUserPause(); break;
+                        case 12: toggleLoadTest(); break;
+                        default: break;
+                    }
+                })
+                .setNegativeButton("Закрыть", null)
+                .show();
+    }
+
+    private void copyModelReport() {
+        File reportFile = new File(
+                new File(getFilesDir(), "game-data"), "tod-model-diagnostics.txt");
+        if (!reportFile.isFile()) {
+            Toast.makeText(this, "Сначала запустите «Проверить модели окружения».",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        ioExecutor.execute(() -> {
+            String content;
+            try (FileInputStream input = new FileInputStream(reportFile)) {
+                java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
+                byte[] buffer = new byte[8192];
+                int count;
+                while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+                content = output.toString("UTF-8");
+            } catch (Exception error) {
+                content = "Не удалось прочитать отчёт: " + error.getMessage();
+            }
+            final String result = content;
+            runOnUiThread(() -> {
+                if (result.startsWith("Не удалось прочитать отчёт:")) {
+                    Toast.makeText(this, result, Toast.LENGTH_LONG).show();
+                    return;
+                }
+                ClipboardManager clipboard = (ClipboardManager)
+                        getSystemService(CLIPBOARD_SERVICE);
+                clipboard.setPrimaryClip(ClipData.newPlainText(
+                        "TOD model diagnostics", result));
+                Toast.makeText(this, "Отчёт скопирован. Вставьте его сюда в чат.",
+                        Toast.LENGTH_LONG).show();
+            });
+        });
     }
 
     private void toggleDiagnostics() {
@@ -991,6 +1069,15 @@ public final class MainActivity extends Activity
                         .setTitle("Модели из blocks.naz")
                         .setView(scroll)
                         .setPositiveButton("Закрыть", null)
+                        .setNeutralButton("Скопировать отчёт", (dialog, which) -> {
+                            ClipboardManager clipboard = (ClipboardManager)
+                                    getSystemService(CLIPBOARD_SERVICE);
+                            clipboard.setPrimaryClip(ClipData.newPlainText(
+                                    "TOD model diagnostics", finalReport));
+                            Toast.makeText(this,
+                                    "Отчёт скопирован. Вставьте его сюда в чат.",
+                                    Toast.LENGTH_LONG).show();
+                        })
                         .show();
             });
         });
