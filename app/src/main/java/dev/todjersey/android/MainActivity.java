@@ -53,6 +53,7 @@ public final class MainActivity extends Activity
     private Button ramButton;
     private Button animationButton;
     private Button movieSearchButton;
+    private Button modelScanButton;
     private LinearLayout diagnosticsPanel;
 
     private long nativeHandle = 0;
@@ -288,6 +289,15 @@ public final class MainActivity extends Activity
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT));
         movieSearchButton.setOnClickListener(v -> searchAndExtractIntroBik());
+
+        modelScanButton = new Button(this);
+        modelScanButton.setText("Проверить модели окружения");
+        styleTopButton(modelScanButton);
+        diagnosticsPanel.addView(modelScanButton,
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT));
+        modelScanButton.setOnClickListener(v -> scanModelsInBackground());
 
         FrameLayout.LayoutParams diagnosticsParams =
                 new FrameLayout.LayoutParams(
@@ -940,6 +950,53 @@ public final class MainActivity extends Activity
         });
     }
 
+
+    private void scanModelsInBackground() {
+        if (!nativeLoaded) {
+            status.setText("Native library is not loaded.");
+            return;
+        }
+        modelScanButton.setEnabled(false);
+        status.setText("Проверка моделей окружения во всех MAIN из blocks.naz...");
+        ioExecutor.execute(() -> {
+            String report;
+            File directory = new File(getFilesDir(), "game-data");
+            try {
+                report = nativeValidateModels(directory.getAbsolutePath());
+                if (report == null || report.trim().isEmpty()) {
+                    throw new Exception("Native model scanner returned an empty report");
+                }
+                File outputFile = new File(directory, "tod-model-diagnostics.txt");
+                try (FileOutputStream output = new FileOutputStream(outputFile, false)) {
+                    output.write(report.getBytes("UTF-8"));
+                    output.getFD().sync();
+                }
+                report += "\n\nПолный отчёт сохранён: game-data/tod-model-diagnostics.txt";
+            } catch (Exception error) {
+                report = "Проверка моделей не выполнена: " + error.getMessage();
+            }
+
+            final String finalReport = report;
+            runOnUiThread(() -> {
+                modelScanButton.setEnabled(true);
+                status.setText("Проверка моделей завершена. Отчёт готов.");
+                TextView text = new TextView(this);
+                text.setText(finalReport);
+                text.setTextIsSelectable(true);
+                text.setTextSize(12);
+                text.setPadding(dp(12), dp(8), dp(12), dp(8));
+                ScrollView scroll = new ScrollView(this);
+                scroll.addView(text);
+                new AlertDialog.Builder(this)
+                        .setTitle("Модели из blocks.naz")
+                        .setView(scroll)
+                        .setPositiveButton("Закрыть", null)
+                        .setNeutralButton("Экспорт отчёта", (dialog, which) ->
+                                exportDiagnostics())
+                        .show();
+            });
+        });
+    }
 
     private void searchAndExtractIntroBik() {
         if (!nativeLoaded) {
