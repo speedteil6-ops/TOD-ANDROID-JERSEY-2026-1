@@ -601,6 +601,11 @@ public final class MainActivity extends Activity
                     throw new Exception("Unsupported video signature: " + signature
                             + " (expected BIK* or KB2*)");
                 }
+                if (bink2) {
+                    throw new Exception("Bink 2 video is not supported by the current "
+                            + "Android playback runtime. Only Bink 1 (BIK*) can be played; "
+                            + "the previous intro file was left unchanged.");
+                }
 
                 long declaredSize = littleEndianU32(header, 4) + 8L;
                 long frames = littleEndianU32(header, 8);
